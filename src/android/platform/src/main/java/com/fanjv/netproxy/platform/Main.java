@@ -45,10 +45,12 @@ import java.util.concurrent.Future;
 
 public final class Main {
     public static final String MANAGER_PACKAGE = "com.fanjv.netproxy";
-    // 允许多个签名身份：上游正式签名 + fork 分发签名。新增签名必须同时更新这里的白名单与 CI 校验。
+    // 允许的签名身份：上游两个正式发布签名（8.6.x/8.7.3 用 bb4f…，8.6.0/8.7.0/8.7.4 用 723e…）
+    // 与 fork 分发签名。新增签名必须同时更新这里的白名单与 CI 校验。
     // 平台 minSdk 较低，不能使用 Set.of（API 30+），静态初始化 HashSet 保证 app_process 下可用。
     public static final Set<String> MANAGER_CERTIFICATE_SHA256 = new HashSet<>(Arrays.asList(
         "723e324ffc0564c20f51557fde05287d3b8695fa84a53da60b69154fa8458813",
+        "bb4fe14a20c3f248d02d1b698156f24e823f70d1dbca76ef34c4d1a3b01c8265",
         "b86a4a1d5ca870ea986585714fd2e9d349a6679fc8d7e1e682e1594d7c2c89c0"));
     private static final String AUTHORITY = MANAGER_PACKAGE + ".connection";
     private static final int INPUT_LIMIT = 64 * 1024;
