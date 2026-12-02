@@ -110,9 +110,12 @@ internal enum class PolicyRegionPreset(private val aliases: String, val label: S
     val tag: String
         get() = "$label Auto"
 
+    /** 编译结果缓存：`available()` 会对每个节点跑一遍全部地区，重复编译代价没必要。 */
+    private val nodeRegex: Regex by lazy(LazyThreadSafetyMode.PUBLICATION) { Regex("(?i)^$nodePattern") }
+
     fun matches(memberTag: String): Boolean =
         // 只锚定开头：节点名后面还可能有序号，「香港01」要能命中「香港」。
-        Regex("(?i)^$nodePattern").containsMatchIn(memberTag.substringAfterLast('/'))
+        nodeRegex.containsMatchIn(memberTag.substringAfterLast('/'))
 
     /**
      * 只返回当前确实存在节点的地区，避免给用户一堆选了没有效果的选项。
