@@ -240,7 +240,6 @@ internal fun PolicyGroupEditorScreen(
                     add(CardItem("all_providers") {
                         SwitchPreference(
                             title = stringResource(R.string.policy_group_all_providers),
-                            summary = stringResource(R.string.policy_group_all_providers_summary),
                             checked = draft.useAll,
                             enabled = enabled,
                             onCheckedChange = { value -> change { it.copy(useAll = value) } },
@@ -580,14 +579,7 @@ private fun RegionChips(
                 )
             }
         }
-        if (selected.isEmpty()) {
-            Text(
-                text = stringResource(R.string.policy_region_multi_hint),
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                color = colorScheme.onSurfaceVariantSummary,
-                style = MiuixTheme.textStyles.footnote1,
-            )
-        } else {
+        if (selected.isNotEmpty()) {
             Text(
                 text = stringResource(
                     R.string.policy_region_hint,

@@ -56,7 +56,6 @@ internal fun PolicySourceDialog(
                     item(key = "all") {
                         CheckboxPreference(
                             title = stringResource(R.string.policy_sources_all),
-                            summary = stringResource(R.string.policy_sources_all_summary),
                             checked = state.useAll,
                             insideMargin = PaddingValues(vertical = 12.dp),
                             onCheckedChange = onToggleAll,
@@ -78,14 +77,6 @@ internal fun PolicySourceDialog(
                             )
                         }
                     }
-                }
-                if (!state.useAll) {
-                    Text(
-                        text = stringResource(R.string.policy_sources_hint),
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                        color = colorScheme.onSurfaceVariantSummary,
-                        style = MiuixTheme.textStyles.footnote1,
-                    )
                 }
             }
             Text(
