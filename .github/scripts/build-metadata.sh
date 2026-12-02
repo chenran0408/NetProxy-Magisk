@@ -7,7 +7,8 @@
 set -eu
 
 test "$(git rev-parse --is-shallow-repository)" = false
-COMMIT_COUNT="$(git rev-list --count HEAD)"
+# 构建号由 build-code.sh 统一产出，含单调下限，避免 fork 重建后版本号回退。
+COMMIT_COUNT="$(sh .github/scripts/build-code.sh)"
 VERSION="$(sed -n 's/^version=//p' src/module/module.prop | tr -d '\r')"
 test -n "$VERSION"
 SHORT_SHA="$(git rev-parse HEAD | cut -c1-7)"

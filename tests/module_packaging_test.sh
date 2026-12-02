@@ -111,8 +111,10 @@ assert_contains "$RELEASE_WORKFLOW" 'releases/download/${TAG}/${MODULE_NAME}'
 assert_contains "$RELEASE_WORKFLOW" 'extract-release-notes.mjs'
 assert_contains "$RELEASE_WORKFLOW" 'body_path: ${{ runner.temp }}/release-notes.md'
 assert_contains "$RELEASE_WORKFLOW" '[模块包]'
-assert_contains "$RELEASE_WORKFLOW" 'dry-run: true'
-assert_contains "$RELEASE_WORKFLOW" 'uses: ./.github/workflows/publish-kernelsu.yml'
+# fork 已关闭 KernelSU 分发：发布流程不应再依赖分发仓库的令牌或外部 action。
+assert_not_contains "$RELEASE_WORKFLOW" 'module-release@'
+assert_not_contains "$RELEASE_WORKFLOW" 'publish-kernelsu\.yml'
+assert_not_contains "$RELEASE_WORKFLOW" 'DIST_REPO_TOKEN'
 assert_not_contains "$RELEASE_WORKFLOW" 'sync-kernelsu|actions: write'
 [ ! -e "$ROOT/module.json" ]
 [ ! -e "$ROOT/.github/workflows/sync-kernelsu.yml" ]
@@ -167,8 +169,9 @@ trap 'rm -rf "$TEMP"' EXIT HUP INT TERM
   sh "$METADATA_SCRIPT"
 ) > "$TEMP/metadata"
 version="$(sed -n 's/^version=//p' "$ROOT/src/module/module.prop" | tr -d '\r')"
-commit_count="$(git -C "$ROOT" rev-list --count HEAD)"
-short_sha="$(git -C "$ROOT" rev-parse HEAD | cut -c1-7)"
+# 构建号由 build-code.sh 产出（含单调下限），测试必须以同一脚本为准确认一致性。
+commit_count="$(cd "$ROOT" && sh .github/scripts/build-code.sh)"
+short_sha="$(cd "$ROOT" && git rev-parse HEAD | cut -c1-7)"
 assert_contains "$TEMP/metadata" "module_name=NetProxy_${version}_${commit_count}.zip"
 assert_contains "$TEMP/metadata" "manager_version=${version#v}"
 assert_contains "$TEMP/metadata" "short_sha=$short_sha"
