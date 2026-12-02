@@ -717,6 +717,7 @@
     <string name="policy_group_no_providers">请先到资源页添加订阅或节点</string>
     <string name="policy_region_title">地区</string>
     <string name="policy_region_hint">只使用匹配%1$s的节点，同地区内自动测速</string>
+    <string name="policy_region_multi_hint">可多选，命中任一地区的节点都会加入</string>
     <string name="policy_region_clear">清除地区</string>
     <string name="policy_region_confirm_title">改为按地区选择？</string>
     <string name="policy_region_confirm_body">当前 %1$d 个固定成员会被清空，改为按地区自动选择节点。</string>

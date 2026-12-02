@@ -10,7 +10,8 @@ import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDocument
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDraft
 import com.fanjv.netproxy.feature.proxy.data.PolicyRegionPreset
 import com.fanjv.netproxy.feature.proxy.data.PolicyRepository
-import com.fanjv.netproxy.feature.proxy.data.regionPreset
+import com.fanjv.netproxy.feature.proxy.data.regionPresets
+import com.fanjv.netproxy.feature.proxy.data.withRegions
 import com.fanjv.netproxy.feature.proxy.data.text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -79,17 +80,21 @@ internal class PolicyGroupEditorViewModel(
         }
     }
 
-    /** 应用地区预设；固定成员会被清空，因此调用前由界面确认。 */
-    fun applyRegion(preset: PolicyRegionPreset) {
+    /** 切换一个地区：已选中则移除，未选中则追加；移空即退出地区模式。 */
+    fun toggleRegion(preset: PolicyRegionPreset) {
         editState.update { current ->
             val draft = current?.draft ?: return@update current
+            val selected = draft.regionPresets
+            val next = (if (preset in selected) selected - preset else selected + preset)
+                .sortedBy { it.ordinal }
+            if (next.isEmpty()) return@update restoreOutsideRegion(current, draft)
             val blockTag = current.document?.outbounds
                 ?.firstOrNull { it.text("type") == "block" }
                 ?.text("tag")
                 ?.takeIf(String::isNotBlank)
                 ?: "block"
             current.copy(
-                draft = preset.applyTo(draft, blockTag, current.originalTag),
+                draft = draft.withRegions(next, blockTag, current.originalTag),
                 regionRestore = current.regionRestore ?: draft,
                 error = UiText.Empty,
             )
@@ -100,13 +105,20 @@ internal class PolicyGroupEditorViewModel(
     fun clearRegion() {
         editState.update { current ->
             val draft = current?.draft ?: return@update current
-            val restored = current.regionRestore ?: draft.copy(
-                type = if (draft.type == "urltest") "selector" else draft.type,
-                include = "",
-                exclude = "",
-            )
-            current.copy(draft = restored, regionRestore = null, error = UiText.Empty)
+            restoreOutsideRegion(current, draft)
         }
+    }
+
+    private fun restoreOutsideRegion(
+        state: PolicyEditorState,
+        draft: PolicyGroupDraft,
+    ): PolicyEditorState {
+        val restored = state.regionRestore ?: draft.copy(
+            type = if (draft.type == "urltest") "selector" else draft.type,
+            include = "",
+            exclude = "",
+        )
+        return state.copy(draft = restored, regionRestore = null, error = UiText.Empty)
     }
 
     fun changeGroupDraft(change: (PolicyGroupDraft) -> PolicyGroupDraft) {

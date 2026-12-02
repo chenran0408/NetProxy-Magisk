@@ -687,6 +687,7 @@
     <string name="policy_group_no_providers">Add a subscription or node on the Resources page first</string>
     <string name="policy_region_title">Region</string>
     <string name="policy_region_hint">Only nodes matching %1$s are used; the fastest one in the region is picked automatically</string>
+    <string name="policy_region_multi_hint">Tap one or more regions; a node joins if it matches any of them</string>
     <string name="policy_region_clear">Clear region</string>
     <string name="policy_region_confirm_title">Switch to region mode?</string>
     <string name="policy_region_confirm_body">The %1$d fixed members will be cleared and replaced by nodes of the selected region.</string>

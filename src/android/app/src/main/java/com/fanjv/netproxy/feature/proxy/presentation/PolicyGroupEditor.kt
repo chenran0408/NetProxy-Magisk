@@ -54,7 +54,7 @@ import com.fanjv.netproxy.core.ui.component.groupedCardSection
 import com.fanjv.netproxy.core.ui.component.rememberBlurBackdrop
 import com.fanjv.netproxy.core.ui.resolve
 import com.fanjv.netproxy.feature.proxy.data.PolicyRegionPreset
-import com.fanjv.netproxy.feature.proxy.data.regionPreset
+import com.fanjv.netproxy.feature.proxy.data.regionPresets
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import com.fanjv.netproxy.core.ui.component.AppBarButton as IconButton
@@ -206,14 +206,14 @@ internal fun PolicyGroupEditorScreen(
                     if (state?.regions.orEmpty().isNotEmpty()) add(CardItem("region") {
                         RegionChips(
                             presets = state?.regions.orEmpty(),
-                            selected = draft.regionPreset,
+                            selected = draft.regionPresets,
                             enabled = enabled,
                             onSelect = { preset ->
                                 // 已有固定成员时先确认，避免用户莫名丢掉已选节点。
-                                if (draft.outbounds.isNotEmpty() && draft.regionPreset == null) {
+                                if (draft.outbounds.isNotEmpty() && draft.regionPresets.isEmpty()) {
                                     pendingRegion = preset
                                 } else {
-                                    viewModel.applyRegion(preset)
+                                    viewModel.toggleRegion(preset)
                                 }
                             },
                             onClear = viewModel::clearRegion,
@@ -336,7 +336,7 @@ internal fun PolicyGroupEditorScreen(
                             )
                         })
                         if (advanced) {
-                            if (draft.regionPreset != null) {
+                            if (draft.regionPresets.isNotEmpty()) {
                                 // 地区模式下正则由预设生成，直接暴露给用户只会造成误改。
                                 add(CardItem("region_generated") {
                                     Text(
@@ -421,7 +421,7 @@ internal fun PolicyGroupEditorScreen(
                         role = DialogActionRole.Primary,
                         onClick = {
                             pendingRegion = null
-                            viewModel.applyRegion(preset)
+                            viewModel.toggleRegion(preset)
                         },
                     )
                 }
@@ -533,7 +533,7 @@ private fun policyMemberLabel(tag: String): String = when (tag) {
 @Composable
 private fun RegionChips(
     presets: List<PolicyRegionPreset>,
-    selected: PolicyRegionPreset?,
+    selected: List<PolicyRegionPreset>,
     enabled: Boolean,
     onSelect: (PolicyRegionPreset) -> Unit,
     onClear: () -> Unit,
@@ -548,7 +548,7 @@ private fun RegionChips(
                 modifier = Modifier.weight(1f),
                 style = MiuixTheme.textStyles.body2,
             )
-            if (selected != null && enabled) {
+            if (selected.isNotEmpty() && enabled) {
                 Text(
                     text = stringResource(R.string.policy_region_clear),
                     modifier = Modifier
@@ -567,7 +567,7 @@ private fun RegionChips(
         ) {
             items(presets.size) { index ->
                 val preset = presets[index]
-                val active = preset == selected
+                val active = preset in selected
                 Text(
                     text = preset.label,
                     modifier = Modifier
@@ -580,9 +580,19 @@ private fun RegionChips(
                 )
             }
         }
-        if (selected != null) {
+        if (selected.isEmpty()) {
             Text(
-                text = stringResource(R.string.policy_region_hint, selected.label),
+                text = stringResource(R.string.policy_region_multi_hint),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                color = colorScheme.onSurfaceVariantSummary,
+                style = MiuixTheme.textStyles.footnote1,
+            )
+        } else {
+            Text(
+                text = stringResource(
+                    R.string.policy_region_hint,
+                    selected.sortedBy { it.ordinal }.joinToString("、") { it.label },
+                ),
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
                 color = colorScheme.onSurfaceVariantSummary,
                 style = MiuixTheme.textStyles.footnote1,
