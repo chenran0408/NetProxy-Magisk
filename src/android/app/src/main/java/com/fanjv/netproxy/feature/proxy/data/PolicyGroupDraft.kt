@@ -45,12 +45,19 @@ internal data class PolicyGroupDraft(
     }
 }
 
+/** 订阅规模与状态，用于在「指定订阅」里显示每个订阅有多少节点。 */
+internal data class PolicyProviderInfo(
+    val nodeCount: Int,
+    val failed: Boolean,
+)
+
 internal data class PolicyGroupDocument(
     val outbounds: List<JsonObject>,
     val revision: String,
     val originalTag: String?,
     val memberTags: List<String>,
     val providerChoices: List<String>,
+    val providerDetails: Map<String, PolicyProviderInfo> = emptyMap(),
 ) {
     private val index = originalTag?.let { tag ->
         outbounds.indexOfFirst { it.text("tag") == tag }.also { require(it >= 0) }

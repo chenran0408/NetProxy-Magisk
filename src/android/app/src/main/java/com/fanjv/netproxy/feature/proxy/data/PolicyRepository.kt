@@ -89,6 +89,11 @@ internal class PolicyRepository(
             (outbounds + endpoints).map { it.text("tag") }.filter(String::isNotBlank).distinct(),
             (nativeProviders + resources.filter { it.nodeCount > 0 }.map { it.runtimeTag })
                 .filter(String::isNotBlank).distinct(),
+            providerDetails = resources
+                .filter { it.runtimeTag.isNotBlank() }
+                .associate {
+                    it.runtimeTag to PolicyProviderInfo(nodeCount = it.nodeCount, failed = it.lastError.isNotBlank())
+                },
         )
     }
 

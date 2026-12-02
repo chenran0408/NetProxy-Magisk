@@ -107,6 +107,9 @@ internal fun PolicyGroupEditorScreen(
     var picker by rememberSaveable { mutableStateOf<PolicyPicker?>(null) }
     var advanced by rememberSaveable { mutableStateOf(false) }
     var pendingRegion by remember { mutableStateOf<PolicyRegionPreset?>(null) }
+    // 选择器里每行的补充说明需要预先解析文案，避免在非 Composable 的 lambda 里取资源。
+    val providerNodeCountFormat = stringResource(R.string.policy_provider_node_count)
+    val providerFailedLabel = stringResource(R.string.policy_provider_update_failed)
     BackHandler(saving) { }
 
     Scaffold(
@@ -237,6 +240,7 @@ internal fun PolicyGroupEditorScreen(
                     add(CardItem("all_providers") {
                         SwitchPreference(
                             title = stringResource(R.string.policy_group_all_providers),
+                            summary = stringResource(R.string.policy_group_all_providers_summary),
                             checked = draft.useAll,
                             enabled = enabled,
                             onCheckedChange = { value -> change { it.copy(useAll = value) } },
@@ -249,7 +253,26 @@ internal fun PolicyGroupEditorScreen(
                                 summary = stringResource(R.string.policy_group_no_providers),
                             )
                         } else {
-                            PolicyPickerPreference(PolicyPicker.Providers, draft.providers.size, enabled) {
+                            val providerTotal = draft.providers.sumOf {
+                                document.providerDetails[it]?.nodeCount ?: 0
+                            }
+                            // 有筛选条件时节点数会算不准，宁可不显示。
+                            val providerSummary = when {
+                                draft.providers.isEmpty() -> null
+                                draft.include.isNotBlank() || draft.exclude.isNotBlank() ->
+                                    stringResource(R.string.policy_provider_selected_count_only, draft.providers.size)
+                                else -> stringResource(
+                                    R.string.policy_provider_selected_summary,
+                                    draft.providers.size,
+                                    providerTotal,
+                                )
+                            }
+                            PolicyPickerPreference(
+                                PolicyPicker.Providers,
+                                draft.providers.size,
+                                enabled,
+                                summary = providerSummary,
+                            ) {
                                 focus.clearFocus()
                                 picker = PolicyPicker.Providers
                             }
@@ -351,6 +374,17 @@ internal fun PolicyGroupEditorScreen(
             choices = if (members) {
                 document.memberTags.filter { it != (tag ?: draft.tag.trim()) }
             } else document.providerChoices,
+            detail = if (members) {
+                { null }
+            } else {
+                val details = document.providerDetails
+                { provider ->
+                    details[provider]?.let { info ->
+                        val base = providerNodeCountFormat.format(info.nodeCount)
+                        if (info.failed) "$base · $providerFailedLabel" else base
+                    }
+                }
+            },
             onDismiss = { picker = null },
             onApply = { next ->
                 if (members) change { current ->
@@ -411,10 +445,16 @@ private fun PolicyField(
 }
 
 @Composable
-private fun PolicyPickerPreference(kind: PolicyPicker, count: Int, enabled: Boolean, onClick: () -> Unit) {
+private fun PolicyPickerPreference(
+    kind: PolicyPicker,
+    count: Int,
+    enabled: Boolean,
+    summary: String? = null,
+    onClick: () -> Unit,
+) {
     ArrowPreference(
         title = stringResource(kind.title),
-        summary = if (count == 0) stringResource(R.string.policy_group_no_sources)
+        summary = summary ?: if (count == 0) stringResource(R.string.policy_group_no_sources)
             else stringResource(R.string.policy_group_selected_count, count),
         enabled = enabled,
         onClick = onClick,
@@ -426,6 +466,7 @@ private fun PolicyChoicesDialog(
     kind: PolicyPicker,
     selected: List<String>,
     choices: List<String>,
+    detail: (String) -> String? = { null },
     onDismiss: () -> Unit,
     onApply: (List<String>) -> Unit,
 ) {
@@ -440,6 +481,7 @@ private fun PolicyChoicesDialog(
                     items(entries, key = { it }) { choice ->
                         CheckboxPreference(
                             title = if (kind == PolicyPicker.Members) policyMemberLabel(choice) else choice,
+                            summary = detail(choice),
                             checked = choice in checked,
                             insideMargin = PaddingValues(vertical = 12.dp),
                             onCheckedChange = { value ->

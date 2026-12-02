@@ -20,7 +20,7 @@
     <string name="policy_add_auto_summary">按测速结果选择节点，不自动切换到直连</string>
     <string name="policy_group_duplicate">组名已被占用。</string>
     <string name="policy_group_members">出站成员</string>
-    <string name="policy_group_all_providers">使用全部 Provider</string>
+    <string name="policy_group_all_providers">使用全部订阅节点</string>
     <string name="policy_group_providers">指定 Provider</string>
     <string name="policy_group_default">默认成员</string>
     <string name="policy_group_default_auto">首个可用成员</string>
@@ -721,4 +721,9 @@
     <string name="policy_region_confirm_title">改为按地区选择？</string>
     <string name="policy_region_confirm_body">当前 %1$d 个固定成员会被清空，改为按地区自动选择节点。</string>
     <string name="policy_region_generated">由地区预设生成，清除地区后可手动调整</string>
+    <string name="policy_provider_node_count">%1$d 个节点</string>
+    <string name="policy_provider_update_failed">更新失败</string>
+    <string name="policy_provider_selected_summary">已选 %1$d 个订阅 · %2$d 个节点</string>
+    <string name="policy_provider_selected_count_only">已选 %1$d 个订阅</string>
+    <string name="policy_group_all_providers_summary">所有订阅的节点都会进入这个组</string>
 </resources>
