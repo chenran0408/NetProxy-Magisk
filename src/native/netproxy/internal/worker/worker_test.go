@@ -847,19 +847,7 @@ func TestRunExitsWhenNoAutomaticSubscription(t *testing.T) {
 	}
 }
 
-type testTelemetryTask struct {
-	started, notified, stopped chan struct{}
-}
-
-func (task *testTelemetryTask) Run(ctx context.Context, _ func() bool, _ func()) {
-	close(task.started)
-	<-ctx.Done()
-	close(task.stopped)
-}
-
-func (task *testTelemetryTask) Notify() { task.notified <- struct{}{} }
-
-func TestNetworkWatchFollowsPolicyWithoutStoppingOtherTasks(t *testing.T) {
+func TestNetworkWatchFollowsPolicy(t *testing.T) {
 	options := newTestOptions(t.TempDir())
 	options.ModuleConfig = filepath.Join(t.TempDir(), "module.json")
 	writePolicy := func(enabled, mode string) {
@@ -873,9 +861,10 @@ func TestNetworkWatchFollowsPolicyWithoutStoppingOtherTasks(t *testing.T) {
 		}
 	}
 	writePolicy("0", "whitelist")
-	task := &testTelemetryTask{make(chan struct{}), make(chan struct{}, 4), make(chan struct{})}
-	options.Telemetry = task
 	options.NetworkWatchEnabled = true
+	// 没有订阅更新、网络监听与 API 时 Worker 会立即退出；这里用 API 配置让它常驻，
+	// 才能验证监听策略在运行中开关。
+	options.APIConfig = filepath.Join(t.TempDir(), "api.json")
 	roundReady := make(chan struct{}, 4)
 	options.NewTimer = func(delay time.Duration) Timer {
 		timer := systemTimer{time.NewTimer(delay)}
@@ -906,7 +895,6 @@ func TestNetworkWatchFollowsPolicyWithoutStoppingOtherTasks(t *testing.T) {
 			t.Fatal("Worker 任务切换超时")
 		}
 	}
-	await(task.started)
 	await(roundReady)
 	select {
 	case <-started:
@@ -921,11 +909,6 @@ func TestNetworkWatchFollowsPolicyWithoutStoppingOtherTasks(t *testing.T) {
 	wake <- struct{}{}
 	await(stopped)
 	await(roundReady)
-	select {
-	case <-task.stopped:
-		t.Fatal("关闭网络监听同时停止了统计任务")
-	default:
-	}
 	writePolicy("1", "whitelist")
 	wake <- struct{}{}
 	await(started)
@@ -940,50 +923,6 @@ func TestNetworkWatchFollowsPolicyWithoutStoppingOtherTasks(t *testing.T) {
 		t.Fatal("Worker 未释放后台任务")
 	}
 	await(stopped)
-	await(task.stopped)
-}
-
-func TestTelemetrySharesWorkerLifecycleWithoutSubscriptions(t *testing.T) {
-	options := newTestOptions(t.TempDir())
-	options.ModuleConfig = filepath.Join(t.TempDir(), "module.json")
-	if err := os.WriteFile(options.ModuleConfig, []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	task := &testTelemetryTask{make(chan struct{}), make(chan struct{}, 1), make(chan struct{})}
-	options.Telemetry = task
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	wake := make(chan struct{}, 1)
-	done := make(chan error, 1)
-	go func() { done <- Run(ctx, options, wake, log.New(io.Discard, "", 0)) }()
-	select {
-	case <-task.started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("无订阅时统计任务未启动")
-	}
-	wake <- struct{}{}
-	select {
-	case <-task.notified:
-	case <-time.After(3 * time.Second):
-		t.Fatal("统计任务未收到 Worker 唤醒")
-	}
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("统计任务阻塞 Worker 退出")
-	}
-	select {
-	case <-task.stopped:
-	default:
-		t.Fatal("统计任务遗留后台 goroutine")
-	}
-	if _, err := os.Stat(options.PIDFile); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("统计 Worker 退出后 PID 未清理")
-	}
 }
 
 func TestRunUsesControllableClockForWakeCancelAndRestart(t *testing.T) {

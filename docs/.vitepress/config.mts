@@ -56,7 +56,6 @@ export default defineConfig({
           {
             text: '项目',
             items: [
-              { text: '设备统计', link: '/statistics' },
               { text: '设计理念', link: '/guide/philosophy' }
             ]
           },

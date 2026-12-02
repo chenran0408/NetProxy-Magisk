@@ -197,18 +197,11 @@ func startPreparedService(ctx context.Context, options Options, prepared Prepare
 	}
 	checkpoint := checkpointCoreLog(logFile.Name())
 	attemptedAt := time.Now()
-	stage := "launch"
-	defer func() {
-		if ctx.Err() == nil {
-			_ = options.Telemetry.RecordStart(time.Now(), time.Since(attemptedAt), stage, err == nil)
-		}
-	}()
 	if err := command.Start(); err != nil {
 		_ = logFile.Close()
 		return failServiceStart(options, 0, 0, "service.launch_failed", "sing-box 进程启动失败", err)
 	}
 	pid := command.Process.Pid
-	stage = "cgroup"
 	if err := ensureSingBoxRootCgroup(pid); err != nil {
 		_ = logFile.Close()
 		cause := &lifecycleFailure{"service.cgroup_failed", "sing-box 无法加入 root cgroup: " + err.Error(), err}
@@ -217,23 +210,19 @@ func startPreparedService(ctx context.Context, options Options, prepared Prepare
 	_ = command.Process.Release()
 	_ = logFile.Close()
 	startedAt := time.Now().Unix()
-	stage = "state"
 	if err := writeServiceState(options.StateFile, "starting", int64(pid), startedAt, 0, ""); err != nil {
 		return failServiceStateWrite(options, pid, startedAt, "starting", err)
 	}
 
-	stage = "ready"
 	actualStartedAt, err := waitForServiceReady(ctx, options, pid, serviceReadyTimeout, 0)
 	if err != nil {
 		return failServiceStart(options, pid, startedAt, "service.ready_failed", "", checkpoint.failure(logFile.Name(), err))
 	}
 	startedAt = actualStartedAt / 1000
-	stage = "mode"
 	if _, err := syncConfiguredMode(ctx, options); err != nil {
 		return failServiceStart(options, pid, startedAt, "service.mode_sync_failed", "运行时出站模式同步失败", err)
 	}
 	readyAt := time.Now().Unix()
-	stage = "state"
 	if err := writeServiceState(options.StateFile, "ready", int64(pid), startedAt, readyAt, "", ServiceIdentity{prepared.Backend, actualStartedAt}); err != nil {
 		return failServiceStateWrite(options, pid, startedAt, "ready", err)
 	}
