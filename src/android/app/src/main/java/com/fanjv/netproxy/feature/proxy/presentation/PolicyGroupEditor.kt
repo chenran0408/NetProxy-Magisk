@@ -151,6 +151,12 @@ internal fun PolicyGroupEditorScreen(
                     if (editing) {
                         add(CardItem("name") {
                             BasicComponent(title = stringResource(R.string.policy_group_name), summary = draft.tag)
+                            Text(
+                                stringResource(R.string.policy_group_name_locked),
+                                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                color = colorScheme.onSurfaceVariantSummary,
+                                style = MiuixTheme.textStyles.footnote1,
+                            )
                         })
                     } else {
                         add(CardItem("name") {
@@ -171,7 +177,12 @@ internal fun PolicyGroupEditorScreen(
                         val types = document.typeChoices
                         OverlayDropdownPreference(
                             title = stringResource(R.string.policy_group_type),
-                            items = types.map(::policyTypeLabel),
+                            items = policyTypeLabels(
+                                types,
+                                selector = stringResource(R.string.policy_type_selector),
+                                urltest = stringResource(R.string.policy_type_urltest),
+                                loadbalance = stringResource(R.string.policy_type_loadbalance),
+                            ),
                             selectedIndex = types.indexOf(draft.type).coerceAtLeast(0),
                             enabled = enabled,
                             onSelectedIndexChange = { index ->
@@ -207,10 +218,25 @@ internal fun PolicyGroupEditorScreen(
                         )
                     })
                     if (!draft.useAll) add(CardItem("providers") {
-                        PolicyPickerPreference(PolicyPicker.Providers, draft.providers.size, enabled) {
-                            focus.clearFocus()
-                            picker = PolicyPicker.Providers
+                        if (document.providerChoices.isEmpty()) {
+                            BasicComponent(
+                                title = stringResource(R.string.policy_group_providers),
+                                summary = stringResource(R.string.policy_group_no_providers),
+                            )
+                        } else {
+                            PolicyPickerPreference(PolicyPicker.Providers, draft.providers.size, enabled) {
+                                focus.clearFocus()
+                                picker = PolicyPicker.Providers
+                            }
                         }
+                    })
+                    if (draft.useAll || draft.providers.isNotEmpty()) add(CardItem("node_hint") {
+                        Text(
+                            stringResource(R.string.policy_group_node_hint),
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = colorScheme.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.footnote1,
+                        )
                     })
                 })
 
@@ -219,7 +245,13 @@ internal fun PolicyGroupEditorScreen(
                         val defaults = (listOf("") + draft.outbounds + draft.defaultMember).distinct()
                         OverlayDropdownPreference(
                             title = stringResource(R.string.policy_group_default),
-                            items = defaults.map { it.ifEmpty { stringResource(R.string.policy_group_default_auto) } },
+                            items = defaults.map {
+                                if (it.isEmpty()) {
+                                    stringResource(R.string.policy_group_default_auto)
+                                } else {
+                                    policyMemberLabel(it)
+                                }
+                            },
                             selectedIndex = defaults.indexOf(draft.defaultMember).coerceAtLeast(0),
                             enabled = enabled,
                             onSelectedIndexChange = { index -> change { it.copy(defaultMember = defaults[index]) } },
@@ -339,7 +371,7 @@ private fun PolicyChoicesDialog(
                 LazyColumn(Modifier.heightIn(max = 360.dp).weight(1f, fill = false), overscrollEffect = null) {
                     items(entries, key = { it }) { choice ->
                         CheckboxPreference(
-                            title = choice,
+                            title = if (kind == PolicyPicker.Members) policyMemberLabel(choice) else choice,
                             checked = choice in checked,
                             insideMargin = PaddingValues(vertical = 12.dp),
                             onCheckedChange = { value ->
@@ -360,9 +392,27 @@ private fun PolicyChoicesDialog(
     }
 }
 
-private fun policyTypeLabel(type: String): String = when (type) {
-    "selector" -> "Selector"
-    "urltest" -> "URLTest"
-    "loadbalance" -> "LoadBalance"
-    else -> type
+/** 类型下拉的显示文案；构建号与内核字段名仍用原始 type。 */
+private fun policyTypeLabels(
+    types: List<String>,
+    selector: String,
+    urltest: String,
+    loadbalance: String,
+): List<String> = types.map {
+    when (it) {
+        "selector" -> selector
+        "urltest" -> urltest
+        "loadbalance" -> loadbalance
+        else -> it
+    }
+}
+
+/** 内置出口显示为中文；其余 tag（订阅节点、自建组）保持原样。 */
+@Composable
+private fun policyMemberLabel(tag: String): String = when (tag) {
+    "Proxy" -> stringResource(R.string.policy_member_proxy)
+    "Auto" -> stringResource(R.string.policy_member_auto)
+    "direct" -> stringResource(R.string.policy_member_direct)
+    "block" -> stringResource(R.string.policy_member_block)
+    else -> tag
 }

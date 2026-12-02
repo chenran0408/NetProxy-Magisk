@@ -675,4 +675,14 @@
     <string name="routing_error_package_name">Enter a full package name, such as com.android.chrome, without a user ID, spaces or a URL.</string>
     <string name="routing_invalid_document">This rule set cannot be edited as a form. Check its version and rules in the JSON editor.</string>
     <string name="routing_reload_draft">Discard draft and reload</string>
+    <string name="policy_type_selector">Manual</string>
+    <string name="policy_type_urltest">Auto test</string>
+    <string name="policy_type_loadbalance">Load balance</string>
+    <string name="policy_member_proxy">Global proxy</string>
+    <string name="policy_member_auto">Auto select</string>
+    <string name="policy_member_direct">Direct</string>
+    <string name="policy_member_block">Block</string>
+    <string name="policy_group_node_hint">To pin a single node, pick it on the proxy page after saving. It will be remembered as this group\'s default.</string>
+    <string name="policy_group_name_locked">The group name cannot be changed after creation</string>
+    <string name="policy_group_no_providers">Add a subscription or node on the Resources page first</string>
 </resources>
