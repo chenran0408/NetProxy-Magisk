@@ -30,7 +30,9 @@ internal enum class PolicyRegionPreset(private val aliases: String, val label: S
     KH("🇰🇭|柬埔寨|金边|金邊|cambodia", "柬埔寨"),
 
     // 南亚
-    IN("🇮🇳|印度(?!尼西亚|尼西亞)|india", "印度"),
+    // 「印度尼西亚」含有「印度」，用消耗式写法排除：后面不能紧跟「尼」，否则视为印尼节点。
+    // 不能用 (?!…) 负向前瞻——sing-box 用的是 Go RE2，不支持前瞻断言。
+    IN("🇮🇳|印度(?:[^尼]|$)|india", "印度"),
 
     // 中东
     AE("🇦🇪|阿联酋|阿聯酋|迪拜|阿布扎比|uae|emirates|dubai", "阿联酋"),
@@ -96,8 +98,9 @@ internal enum class PolicyRegionPreset(private val aliases: String, val label: S
         get() {
             val alias = "(?:.*(?:$aliases))"
             val code = code ?: return alias
-            // 裸码后面必须是数字、分隔符或结尾，减少把普通单词当成地区码
-            return "(?:$alias|(?:.*[^a-z])?$code(?=[0-9 _-]|\$))"
+            // 裸码后面必须是数字、分隔符或结尾，减少把普通单词当成地区码。
+            // 这里必须写成消耗式 `(?:…)` 而不是前瞻 `(?=…)`：内核用 Go RE2，不支持前瞻。
+            return "(?:$alias|(?:.*[^a-z])?$code(?:[0-9 _-]|\$))"
         }
 
     /** 内核 include 字段匹配的是完整成员标签「订阅/节点」。 */

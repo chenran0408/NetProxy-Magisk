@@ -1,6 +1,7 @@
 package com.fanjv.netproxy.feature.proxy
 
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDraft
+import com.fanjv.netproxy.feature.proxy.data.combinedInclude
 import com.fanjv.netproxy.feature.proxy.data.PolicyRegionPreset
 import com.fanjv.netproxy.feature.proxy.data.regionPreset
 import com.fanjv.netproxy.feature.proxy.data.regionPresets
@@ -157,6 +158,22 @@ class PolicyRegionPresetTest {
         val both = PolicyGroupDraft().withRegions(listOf(PolicyRegionPreset.HK, PolicyRegionPreset.JP), "block")
         val onlyJapan = both.withRegions(listOf(PolicyRegionPreset.JP), "block")
         assertEquals("日本 Auto", onlyJapan.tag)
+    }
+
+    @Test fun includeStaysCompatibleWithGoRegexp() {
+        // 内核用 Go RE2 编译 include，前瞻/后顾/原子组都不支持；Kotlin 的 java.util.regex 支持，
+        // 光靠上面的用例发现不了这个坑，因此显式禁止。
+        val forbidden = listOf("(?=", "(?!", "(?<=", "(?<!", "(?>")
+        val patterns = PolicyRegionPreset.entries.map { it.include } +
+            listOf(
+                listOf(PolicyRegionPreset.HK, PolicyRegionPreset.JP).combinedInclude,
+                listOf(PolicyRegionPreset.IN, PolicyRegionPreset.ID, PolicyRegionPreset.US).combinedInclude,
+            )
+        patterns.forEach { pattern ->
+            forbidden.forEach { token ->
+                assertFalse("include 含 RE2 不支持的写法 $token：$pattern", pattern.contains(token))
+            }
+        }
     }
 
     @Test fun customRegexIsNotTreatedAsRegion() {
