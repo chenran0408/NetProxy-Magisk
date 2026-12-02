@@ -116,6 +116,11 @@ assert_not_contains "$RELEASE_WORKFLOW" 'module-release@'
 assert_not_contains "$RELEASE_WORKFLOW" 'publish-kernelsu\.yml'
 assert_not_contains "$RELEASE_WORKFLOW" 'DIST_REPO_TOKEN'
 assert_not_contains "$RELEASE_WORKFLOW" 'sync-kernelsu|actions: write'
+# 内核补丁必须在构建前应用，且不能静默跳过。
+UPDATE_WORKFLOW="$ROOT/.github/workflows/update-resources.yml"
+assert_contains "$UPDATE_WORKFLOW" 'git -C .sing-box-source apply --check'
+assert_contains "$UPDATE_WORKFLOW" '.github/patches/*.patch'
+[ -s "$ROOT/.github/patches/sing-box-urltest-startup.patch" ]
 [ ! -e "$ROOT/module.json" ]
 [ ! -e "$ROOT/.github/workflows/sync-kernelsu.yml" ]
 assert_contains "$ROOT/module.yaml" 'id: netproxy'

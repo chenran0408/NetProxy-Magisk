@@ -130,6 +130,17 @@ jobs:
             old_size="$(stat -c '%s' "$SING_BOX_TARGET")"
           fi
 
+          # 本地补丁：上游尚未合并的修复。按文件名顺序先 --check 再 apply，任一处不匹配就让任务失败，
+          # 避免上游改版后补丁失效却静默跳过、发出去的内核缺修复。
+          shopt -s nullglob
+          patches=(.github/patches/*.patch)
+          shopt -u nullglob
+          for patch in "${patches[@]}"; do
+            echo "应用内核补丁：$patch"
+            git -C .sing-box-source apply --check "$patch"
+            git -C .sing-box-source apply "$patch"
+          done
+
           make -C .sing-box-source build
           test -s .sing-box-source/sing-box
           file .sing-box-source/sing-box | grep -q 'ARM aarch64'
