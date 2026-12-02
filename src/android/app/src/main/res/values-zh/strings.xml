@@ -716,11 +716,9 @@
     <string name="policy_group_name_locked">组名创建后不可修改</string>
     <string name="policy_group_no_providers">请先到资源页添加订阅或节点</string>
     <string name="policy_region_title">地区</string>
-    <string name="policy_region_hint">只使用%1$s的节点</string>
     <string name="policy_region_clear">清除地区</string>
     <string name="policy_region_confirm_title">改为按地区选择？</string>
     <string name="policy_region_confirm_body">当前 %1$d 个固定成员会被清空，改为按地区自动选择节点。</string>
-    <string name="policy_region_generated">由地区预设生成</string>
     <string name="policy_provider_node_count">%1$d 个节点</string>
     <string name="policy_provider_update_failed">更新失败</string>
     <string name="policy_provider_selected_summary">已选 %1$d 个订阅 · %2$d 个节点</string>

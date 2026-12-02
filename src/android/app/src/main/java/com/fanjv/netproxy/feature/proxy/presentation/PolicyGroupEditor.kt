@@ -319,7 +319,9 @@ internal fun PolicyGroupEditorScreen(
                     ))
                 }
 
-                if (draft.useAll || draft.providers.isNotEmpty() || draft.include.isNotEmpty() || draft.exclude.isNotEmpty()) {
+                if (draft.regionPresets.isEmpty() &&
+                    (draft.useAll || draft.providers.isNotEmpty() || draft.include.isNotEmpty() || draft.exclude.isNotEmpty())
+                ) {
                     groupedCardSection("advanced", { stringResource(R.string.inbound_advanced) }, buildList {
                         add(CardItem("filters") {
                             BasicComponent(
@@ -335,28 +337,16 @@ internal fun PolicyGroupEditorScreen(
                             )
                         })
                         if (advanced) {
-                            if (draft.regionPresets.isNotEmpty()) {
-                                // 地区模式下正则由预设生成，直接暴露给用户只会造成误改。
-                                add(CardItem("region_generated") {
-                                    Text(
-                                        stringResource(R.string.policy_region_generated),
-                                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                        color = colorScheme.onSurfaceVariantSummary,
-                                        style = MiuixTheme.textStyles.footnote1,
-                                    )
-                                })
-                            } else {
-                                add(CardItem("include") {
-                                    PolicyField(R.string.policy_group_include, draft.include, enabled) { value ->
-                                        change { it.copy(include = value) }
-                                    }
-                                })
-                                add(CardItem("exclude") {
-                                    PolicyField(R.string.policy_group_exclude, draft.exclude, enabled) { value ->
-                                        change { it.copy(exclude = value) }
-                                    }
-                                })
-                            }
+                            add(CardItem("include") {
+                                PolicyField(R.string.policy_group_include, draft.include, enabled) { value ->
+                                    change { it.copy(include = value) }
+                                }
+                            })
+                            add(CardItem("exclude") {
+                                PolicyField(R.string.policy_group_exclude, draft.exclude, enabled) { value ->
+                                    change { it.copy(exclude = value) }
+                                }
+                            })
                         }
                     })
                 }
@@ -578,17 +568,6 @@ private fun RegionChips(
                     style = MiuixTheme.textStyles.footnote1,
                 )
             }
-        }
-        if (selected.isNotEmpty()) {
-            Text(
-                text = stringResource(
-                    R.string.policy_region_hint,
-                    selected.sortedBy { it.ordinal }.joinToString("、") { it.label },
-                ),
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                color = colorScheme.onSurfaceVariantSummary,
-                style = MiuixTheme.textStyles.footnote1,
-            )
         }
     }
 }
