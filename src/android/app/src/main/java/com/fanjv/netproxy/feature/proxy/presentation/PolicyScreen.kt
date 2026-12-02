@@ -265,20 +265,12 @@ internal fun PolicyScreen(
                                     )
                                 }
                             }
-                            // 一个组引用多个订阅时，节点只显示短名会出现同名项，这里标出来源。
-                            val sources = group.items
-                                .mapNotNull { it.tag.substringBefore('/', "").takeIf(String::isNotEmpty) }
-                                .distinct()
                             items(group.displayMembers(sort, state.live), key = { member ->
                                 "member:${group.tag.length}:${group.tag}${member.tag}"
                             }) { member ->
                                 NodeCard(
                                     title = member.displayName,
-                                    protocol = if (sources.size >= 2) {
-                                        member.tag.substringBefore('/')
-                                    } else {
-                                        member.type.uppercase()
-                                    },
+                                    protocol = member.type.uppercase(),
                                     latency = member.delay.takeIf { state.live && it > 0 }?.toString(),
                                     selected = state.selectedMember(group) == member.tag,
                                     enabled = state.canSelect(group, member),
