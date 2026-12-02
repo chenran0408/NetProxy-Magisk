@@ -42,7 +42,8 @@ internal class NetProxyViewModelFactory(
             )
 
             PolicyViewModel::class.java -> PolicyViewModel(container.policyRepository, delayStore = container.policyDelayStore)
-            PolicyGroupEditorViewModel::class.java -> PolicyGroupEditorViewModel(container.policyRepository)
+            PolicyGroupEditorViewModel::class.java ->
+                PolicyGroupEditorViewModel(container.policyRepository, container.subscriptionRepository)
 
             SubscriptionsViewModel::class.java ->
                 SubscriptionsViewModel(container.subscriptionRepository)

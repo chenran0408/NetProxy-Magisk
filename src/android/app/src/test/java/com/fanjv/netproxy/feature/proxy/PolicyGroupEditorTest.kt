@@ -6,6 +6,7 @@ import com.fanjv.netproxy.core.api.ModuleHttpResponse
 import com.fanjv.netproxy.core.api.TestApiTransport
 import com.fanjv.netproxy.core.api.apiSuccess
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDocument
+import com.fanjv.netproxy.feature.catalog.data.SubscriptionRepository
 import com.fanjv.netproxy.feature.proxy.data.PolicyRepository
 import com.fanjv.netproxy.feature.proxy.data.parsePolicySection
 import com.fanjv.netproxy.feature.proxy.data.text
@@ -217,7 +218,7 @@ class PolicyGroupEditorTest {
                 else -> configResponse("{}")
             }
         }, scope)
-        val vm = PolicyGroupEditorViewModel(PolicyRepository(client), scope)
+        val vm = PolicyGroupEditorViewModel(PolicyRepository(client), SubscriptionRepository(client), scope)
         try {
             vm.openEditor("Proxy")
             withTimeout(5_000) { vm.editor.first { it?.loading == false } }
@@ -268,7 +269,7 @@ class PolicyGroupEditorTest {
                 else -> configResponse("{}")
             }
         }, scope)
-        val vm = PolicyGroupEditorViewModel(PolicyRepository(client), scope)
+        val vm = PolicyGroupEditorViewModel(PolicyRepository(client), SubscriptionRepository(client), scope)
         try {
             vm.openEditor("Proxy")
             withTimeout(5_000) { vm.editor.first { it?.loading == false } }

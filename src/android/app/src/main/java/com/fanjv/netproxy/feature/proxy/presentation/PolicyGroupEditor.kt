@@ -1,6 +1,8 @@
 package com.fanjv.netproxy.feature.proxy.presentation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,15 +23,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
@@ -47,6 +53,8 @@ import com.fanjv.netproxy.core.ui.component.CardItem
 import com.fanjv.netproxy.core.ui.component.groupedCardSection
 import com.fanjv.netproxy.core.ui.component.rememberBlurBackdrop
 import com.fanjv.netproxy.core.ui.resolve
+import com.fanjv.netproxy.feature.proxy.data.PolicyRegionPreset
+import com.fanjv.netproxy.feature.proxy.data.regionPreset
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import com.fanjv.netproxy.core.ui.component.AppBarButton as IconButton
@@ -98,6 +106,7 @@ internal fun PolicyGroupEditorScreen(
     val focus = LocalFocusManager.current
     var picker by rememberSaveable { mutableStateOf<PolicyPicker?>(null) }
     var advanced by rememberSaveable { mutableStateOf(false) }
+    var pendingRegion by remember { mutableStateOf<PolicyRegionPreset?>(null) }
     BackHandler(saving) { }
 
     Scaffold(
@@ -189,6 +198,22 @@ internal fun PolicyGroupEditorScreen(
                                 val type = types[index]
                                 change { it.copy(type = type, addAuto = it.addAuto && type == "selector") }
                             },
+                        )
+                    })
+                    if (state?.regions.orEmpty().isNotEmpty()) add(CardItem("region") {
+                        RegionChips(
+                            presets = state?.regions.orEmpty(),
+                            selected = draft.regionPreset,
+                            enabled = enabled,
+                            onSelect = { preset ->
+                                // 已有固定成员时先确认，避免用户莫名丢掉已选节点。
+                                if (draft.outbounds.isNotEmpty() && draft.regionPreset == null) {
+                                    pendingRegion = preset
+                                } else {
+                                    viewModel.applyRegion(preset)
+                                }
+                            },
+                            onClear = viewModel::clearRegion,
                         )
                     })
                 }, titleTopPadding = 12.dp)
@@ -288,16 +313,28 @@ internal fun PolicyGroupEditorScreen(
                             )
                         })
                         if (advanced) {
-                            add(CardItem("include") {
-                                PolicyField(R.string.policy_group_include, draft.include, enabled) { value ->
-                                    change { it.copy(include = value) }
-                                }
-                            })
-                            add(CardItem("exclude") {
-                                PolicyField(R.string.policy_group_exclude, draft.exclude, enabled) { value ->
-                                    change { it.copy(exclude = value) }
-                                }
-                            })
+                            if (draft.regionPreset != null) {
+                                // 地区模式下正则由预设生成，直接暴露给用户只会造成误改。
+                                add(CardItem("region_generated") {
+                                    Text(
+                                        stringResource(R.string.policy_region_generated),
+                                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                        color = colorScheme.onSurfaceVariantSummary,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                    )
+                                })
+                            } else {
+                                add(CardItem("include") {
+                                    PolicyField(R.string.policy_group_include, draft.include, enabled) { value ->
+                                        change { it.copy(include = value) }
+                                    }
+                                })
+                                add(CardItem("exclude") {
+                                    PolicyField(R.string.policy_group_exclude, draft.exclude, enabled) { value ->
+                                        change { it.copy(exclude = value) }
+                                    }
+                                })
+                            }
                         }
                     })
                 }
@@ -325,6 +362,37 @@ internal fun PolicyGroupEditorScreen(
                 picker = null
             },
         )
+    }
+
+    pendingRegion?.let { preset ->
+        OverlayDialog(
+            show = true,
+            title = stringResource(R.string.policy_region_confirm_title),
+            onDismissRequest = { pendingRegion = null },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    stringResource(R.string.policy_region_confirm_body, draft?.outbounds?.size ?: 0),
+                    color = colorScheme.onSurfaceVariantSummary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    AppDialogButton(
+                        stringResource(R.string.common_cancel),
+                        modifier = Modifier.weight(1f),
+                        onClick = { pendingRegion = null },
+                    )
+                    AppDialogButton(
+                        stringResource(R.string.common_done),
+                        modifier = Modifier.weight(1f),
+                        role = DialogActionRole.Primary,
+                        onClick = {
+                            pendingRegion = null
+                            viewModel.applyRegion(preset)
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -415,4 +483,68 @@ private fun policyMemberLabel(tag: String): String = when (tag) {
     "direct" -> stringResource(R.string.policy_member_direct)
     "block" -> stringResource(R.string.policy_member_block)
     else -> tag
+}
+
+/**
+ * 地区选择：只列出当前真正有节点的地区，点一下即完成配置，并提供「清除地区」退出。
+ */
+@Composable
+private fun RegionChips(
+    presets: List<PolicyRegionPreset>,
+    selected: PolicyRegionPreset?,
+    enabled: Boolean,
+    onSelect: (PolicyRegionPreset) -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(Modifier.padding(vertical = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.policy_region_title),
+                modifier = Modifier.weight(1f),
+                style = MiuixTheme.textStyles.body2,
+            )
+            if (selected != null && enabled) {
+                Text(
+                    text = stringResource(R.string.policy_region_clear),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onClear)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    color = colorScheme.primary,
+                    style = MiuixTheme.textStyles.footnote1,
+                )
+            }
+        }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(presets.size) { index ->
+                val preset = presets[index]
+                val active = preset == selected
+                Text(
+                    text = preset.label,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active) colorScheme.primaryContainer else colorScheme.surfaceContainer)
+                        .clickable(enabled = enabled) { onSelect(preset) }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    color = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                    style = MiuixTheme.textStyles.footnote1,
+                )
+            }
+        }
+        if (selected != null) {
+            Text(
+                text = stringResource(R.string.policy_region_hint, selected.label),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                color = colorScheme.onSurfaceVariantSummary,
+                style = MiuixTheme.textStyles.footnote1,
+            )
+        }
+    }
 }

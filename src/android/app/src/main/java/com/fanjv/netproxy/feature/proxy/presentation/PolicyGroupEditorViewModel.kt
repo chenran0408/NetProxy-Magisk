@@ -5,9 +5,13 @@ import androidx.lifecycle.viewModelScope
 import com.fanjv.netproxy.core.api.ModuleApiException
 import com.fanjv.netproxy.core.ui.UiText
 import com.fanjv.netproxy.core.ui.toUiText
+import com.fanjv.netproxy.feature.catalog.data.SubscriptionRepository
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDocument
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDraft
+import com.fanjv.netproxy.feature.proxy.data.PolicyRegionPreset
 import com.fanjv.netproxy.feature.proxy.data.PolicyRepository
+import com.fanjv.netproxy.feature.proxy.data.regionPreset
+import com.fanjv.netproxy.feature.proxy.data.text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +24,7 @@ import kotlinx.coroutines.launch
 
 internal class PolicyGroupEditorViewModel(
     private val repository: PolicyRepository,
+    private val subscriptions: SubscriptionRepository,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : ViewModel(scope) {
     private val editState = MutableStateFlow<PolicyEditorState?>(null)
@@ -32,13 +37,75 @@ internal class PolicyGroupEditorViewModel(
             try {
                 val document = repository.openEditor(tag)
                 ensureActive()
-                editState.value = PolicyEditorState(tag, document, document.initial, loading = false)
+                val regions = PolicyRegionPreset.available(loadNodeTags())
+                ensureActive()
+                editState.value = PolicyEditorState(
+                    originalTag = tag,
+                    document = document,
+                    draft = document.initial,
+                    loading = false,
+                    regions = regions,
+                )
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 ensureActive()
                 editState.value = PolicyEditorState(tag, loading = false, error = error.toUiText())
             }
+        }
+    }
+
+    /**
+     * 汇总所有资源里的节点标签，用于判断哪些地区真的有节点。
+     * 单个订阅读取失败时跳过，不影响其余地区。
+     */
+    private suspend fun loadNodeTags(): List<String> {
+        val groups = try {
+            subscriptions.list()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return groups.filter { it.nodeCount > 0 }.flatMap { group ->
+            val details = try {
+                subscriptions.details(group.id)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                return@flatMap emptyList()
+            }
+            details.nodes.map { "${group.runtimeTag}/${it.tag}" }
+        }
+    }
+
+    /** 应用地区预设；固定成员会被清空，因此调用前由界面确认。 */
+    fun applyRegion(preset: PolicyRegionPreset) {
+        editState.update { current ->
+            val draft = current?.draft ?: return@update current
+            val blockTag = current.document?.outbounds
+                ?.firstOrNull { it.text("type") == "block" }
+                ?.text("tag")
+                ?.takeIf(String::isNotBlank)
+                ?: "block"
+            current.copy(
+                draft = preset.applyTo(draft, blockTag, current.originalTag),
+                regionRestore = current.regionRestore ?: draft,
+                error = UiText.Empty,
+            )
+        }
+    }
+
+    /** 退出地区模式：恢复应用前的草稿；没有快照时只清掉筛选条件。 */
+    fun clearRegion() {
+        editState.update { current ->
+            val draft = current?.draft ?: return@update current
+            val restored = current.regionRestore ?: draft.copy(
+                type = if (draft.type == "urltest") "selector" else draft.type,
+                include = "",
+                exclude = "",
+            )
+            current.copy(draft = restored, regionRestore = null, error = UiText.Empty)
         }
     }
 
@@ -80,6 +147,10 @@ internal data class PolicyEditorState(
     val conflict: Boolean = false,
     val saved: Boolean = false,
     val error: UiText = UiText.Empty,
+    /** 当前节点里确实存在的地区，按枚举顺序。 */
+    val regions: List<PolicyRegionPreset> = emptyList(),
+    /** 进入地区模式前的草稿快照，用于「清除地区」还原。 */
+    val regionRestore: PolicyGroupDraft? = null,
 ) {
     val canSave: Boolean get() {
         val value = draft ?: return false
