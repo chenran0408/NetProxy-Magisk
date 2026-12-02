@@ -8,6 +8,8 @@ import com.fanjv.netproxy.core.api.apiSuccess
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDocument
 import com.fanjv.netproxy.feature.catalog.data.SubscriptionRepository
 import com.fanjv.netproxy.feature.proxy.data.PolicyRepository
+import com.fanjv.netproxy.feature.proxy.data.PolicyRegionPreset
+import com.fanjv.netproxy.feature.proxy.data.regionPresets
 import com.fanjv.netproxy.feature.proxy.data.parsePolicySection
 import com.fanjv.netproxy.feature.proxy.data.text
 import com.fanjv.netproxy.feature.proxy.presentation.PolicyGroupEditorViewModel
@@ -227,6 +229,47 @@ class PolicyGroupEditorTest {
             vm.saveEditor()
             withTimeout(5_000) { vm.editor.first { it?.saved == true } }
             assertEquals(1, writes)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun regionTogglesStackAndRestoreTheOriginalDraft() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val client = ModuleApiClient(TestApiTransport { request ->
+            when {
+                request.path == "/subscriptions" -> apiSuccess("[]")
+                request.target == "singbox/outbounds" -> configResponse(source)
+                else -> configResponse("{}")
+            }
+        }, scope)
+        val vm = PolicyGroupEditorViewModel(PolicyRepository(client), SubscriptionRepository(client), scope)
+        try {
+            vm.openEditor("Proxy")
+            val opened = withTimeout(5_000) { vm.editor.first { it?.loading == false } }!!
+            val original = opened.draft!!
+
+            vm.toggleRegion(PolicyRegionPreset.HK)
+            val hongKong = vm.editor.value!!.draft!!
+            assertEquals("urltest", hongKong.type)
+            assertEquals(listOf("block"), hongKong.outbounds)
+            assertEquals(PolicyRegionPreset.HK.include, hongKong.include)
+            // 编辑已有组不能改名，后端 updated() 用 require 禁止。
+            assertEquals("Proxy", hongKong.tag)
+
+            vm.toggleRegion(PolicyRegionPreset.JP)
+            val both = vm.editor.value!!.draft!!
+            assertEquals(
+                listOf(PolicyRegionPreset.HK, PolicyRegionPreset.JP),
+                both.regionPresets,
+            )
+
+            vm.toggleRegion(PolicyRegionPreset.HK)
+            assertEquals(listOf(PolicyRegionPreset.JP), vm.editor.value!!.draft!!.regionPresets)
+
+            // 取消最后一个地区应完整还原进入地区模式前的草稿。
+            vm.toggleRegion(PolicyRegionPreset.JP)
+            assertEquals(original, vm.editor.value!!.draft)
         } finally {
             scope.cancel()
         }
