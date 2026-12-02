@@ -319,9 +319,7 @@ internal fun PolicyGroupEditorScreen(
                     ))
                 }
 
-                if (draft.regionPresets.isEmpty() &&
-                    (draft.useAll || draft.providers.isNotEmpty() || draft.include.isNotEmpty() || draft.exclude.isNotEmpty())
-                ) {
+                if (draft.useAll || draft.providers.isNotEmpty() || draft.include.isNotEmpty() || draft.exclude.isNotEmpty()) {
                     groupedCardSection("advanced", { stringResource(R.string.inbound_advanced) }, buildList {
                         add(CardItem("filters") {
                             BasicComponent(
