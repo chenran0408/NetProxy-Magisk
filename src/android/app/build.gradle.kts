@@ -6,8 +6,11 @@ plugins {
 }
 
 // 使用仓库提交数作为管理器 versionCode，避免发布时手动维护两套编号。
+// 下限与 .github/scripts/build-code.sh 保持一致：fork 重建后提交数低于旧版已发布的构建号，
+// 直接使用会被系统判定为降级而拒绝覆盖安装。
 fun gitCommitCount(): Int {
     val repositoryRoot = rootProject.rootDir.parentFile.parentFile
+    val minimumBuildCode = 1200
     return runCatching {
         val result = providers.exec {
             workingDir(repositoryRoot)
@@ -16,7 +19,7 @@ fun gitCommitCount(): Int {
         }
         result.standardOutput.asText.get().trim().toIntOrNull()
             ?.takeIf { result.result.get().exitValue == 0 && it > 0 } ?: 1
-    }.getOrDefault(1)
+    }.getOrDefault(1).coerceAtLeast(minimumBuildCode)
 }
 
 val ciManagerBuild = providers.gradleProperty("netproxyManagerCi").orNull == "true"
