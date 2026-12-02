@@ -311,7 +311,20 @@ private fun CatalogGroupCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-
+            val expiry = subscriptionExpiry(usage?.expire ?: 0L)
+            if (expiry != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (expiry.state == SubscriptionExpiryState.Expired) {
+                        stringResource(R.string.subscription_expired)
+                    } else {
+                        stringResource(R.string.subscription_expiry_date, expiry.date)
+                    },
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    color = if (expiry.urgent) colorScheme.error else colorScheme.onSurfaceVariantSummary,
+                )
+            }
         }
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))

@@ -104,3 +104,43 @@ internal fun formatDate(value: String): String = runCatching {
         .withZone(ZoneId.systemDefault())
         .format(Instant.parse(value))
 }.getOrDefault(value.ifBlank { "--" })
+
+/** 到期提示的紧急程度：决定是否用错误色显示。 */
+internal enum class SubscriptionExpiryState { Normal, ExpiringSoon, Expired }
+
+/**
+ * 订阅到期提示。
+ * @param date 已格式化好的日期；[SubscriptionExpiryState.Expired] 时该值不参与展示。
+ */
+internal data class SubscriptionExpiry(
+    val state: SubscriptionExpiryState,
+    val date: String,
+) {
+    val urgent: Boolean get() = state != SubscriptionExpiryState.Normal
+}
+
+/** 距到期 7 天内视为临近到期，需要提示。 */
+private const val EXPIRING_SOON_SECONDS = 7L * 24 * 60 * 60
+
+/**
+ * 计算卡片上的到期提示；没有到期信息时返回 null（例如本地节点组）。
+ * 跨年时使用完整日期，避免「01-05」看不出是哪一年。
+ */
+internal fun subscriptionExpiry(
+    expire: Long,
+    now: Long = Instant.now().epochSecond,
+    zone: ZoneId = ZoneId.systemDefault(),
+): SubscriptionExpiry? {
+    if (expire <= 0L) return null
+    if (expire <= now) return SubscriptionExpiry(SubscriptionExpiryState.Expired, "")
+    val expireInstant = Instant.ofEpochSecond(expire)
+    val sameYear = Instant.ofEpochSecond(now).atZone(zone).year == expireInstant.atZone(zone).year
+    val pattern = if (sameYear) "MM-dd" else "yyyy-MM-dd"
+    val date = DateTimeFormatter.ofPattern(pattern).withZone(zone).format(expireInstant)
+    val state = if (expire - now <= EXPIRING_SOON_SECONDS) {
+        SubscriptionExpiryState.ExpiringSoon
+    } else {
+        SubscriptionExpiryState.Normal
+    }
+    return SubscriptionExpiry(state, date)
+}
