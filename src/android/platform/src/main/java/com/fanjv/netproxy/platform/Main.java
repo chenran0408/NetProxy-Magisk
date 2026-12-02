@@ -31,8 +31,10 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,7 +45,11 @@ import java.util.concurrent.Future;
 
 public final class Main {
     public static final String MANAGER_PACKAGE = "com.fanjv.netproxy";
-    public static final String MANAGER_CERTIFICATE_SHA256 = "723e324ffc0564c20f51557fde05287d3b8695fa84a53da60b69154fa8458813";
+    // 允许多个签名身份：上游正式签名 + fork 分发签名。新增签名必须同时更新这里的白名单与 CI 校验。
+    // 平台 minSdk 较低，不能使用 Set.of（API 30+），静态初始化 HashSet 保证 app_process 下可用。
+    public static final Set<String> MANAGER_CERTIFICATE_SHA256 = new HashSet<>(Arrays.asList(
+        "723e324ffc0564c20f51557fde05287d3b8695fa84a53da60b69154fa8458813",
+        "b86a4a1d5ca870ea986585714fd2e9d349a6679fc8d7e1e682e1594d7c2c89c0"));
     private static final String AUTHORITY = MANAGER_PACKAGE + ".connection";
     private static final int INPUT_LIMIT = 64 * 1024;
     private static final int ICON_SIZE = 128;
@@ -209,7 +215,7 @@ public final class Main {
         String[] packages = manager.getPackagesForUid(installed.applicationInfo.uid);
         if (packages == null || packages.length != 1 || !MANAGER_PACKAGE.equals(packages[0])) throw new SecurityException();
         Signature[] signers = Build.VERSION.SDK_INT >= 28 ? installed.signingInfo.getApkContentsSigners() : installed.signatures;
-        if (signers == null || signers.length != 1 || !MANAGER_CERTIFICATE_SHA256.equals(digest(signers[0].toByteArray()))) throw new SecurityException();
+        if (signers == null || signers.length != 1 || !MANAGER_CERTIFICATE_SHA256.contains(digest(signers[0].toByteArray()))) throw new SecurityException();
         ProviderInfo provider = manager.resolveContentProvider(AUTHORITY, 0);
         if (provider == null || !MANAGER_PACKAGE.equals(provider.packageName)
             || provider.applicationInfo.uid != installed.applicationInfo.uid || provider.exported) throw new SecurityException();
