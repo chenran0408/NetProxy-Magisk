@@ -697,4 +697,14 @@
     <string name="policy_provider_selected_summary">%1$d subscriptions · %2$d nodes</string>
     <string name="policy_provider_selected_count_only">%1$d subscriptions</string>
     <string name="policy_group_all_providers_summary">Every node from all subscriptions joins this group</string>
+    <string name="policy_sources_title">Selected subscriptions</string>
+    <string name="policy_sources_all">Use all subscriptions</string>
+    <string name="policy_sources_all_summary">Subscriptions added later take part automatically</string>
+    <string name="policy_sources_hint">Auto speed test picks the fastest node among the selected subscriptions; manual selection is unaffected</string>
+    <string name="policy_sources_reload">Applying reloads the core once; connections drop briefly</string>
+    <string name="policy_sources_required">Select at least one subscription</string>
+    <string name="policy_sources_saved">Speed test sources updated</string>
+    <string name="policy_sources_failed">%1$d nodes · last update failed</string>
+    <string name="policy_sources_apply">Apply</string>
+    <string name="policy_sources_loading">Loading…</string>
 </resources>

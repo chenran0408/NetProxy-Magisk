@@ -10,6 +10,9 @@ import com.fanjv.netproxy.feature.proxy.data.PolicyDelays
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroup
 import com.fanjv.netproxy.feature.proxy.data.PolicyMember
 import com.fanjv.netproxy.feature.proxy.data.PolicyRepository
+import com.fanjv.netproxy.feature.proxy.data.AUTO_POLICY_TAG
+import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDocument
+import com.fanjv.netproxy.feature.proxy.data.PolicySourceSelection
 import com.fanjv.netproxy.feature.proxy.data.PolicySnapshot
 import com.fanjv.netproxy.feature.proxy.data.editablePolicyTypes
 import com.fanjv.netproxy.feature.proxy.data.withRuntime
@@ -58,6 +61,14 @@ internal data class PolicyState(
         }
     }
 }
+
+/** 「选中的订阅」弹窗状态；document 为空表示还在读取。 */
+internal data class PolicySourceState(
+    val document: PolicyGroupDocument? = null,
+    val useAll: Boolean = false,
+    val selected: List<String> = emptyList(),
+    val saving: Boolean = false,
+)
 
 internal data class ManualPolicyTest(
     val coreIdentity: Long,
@@ -226,6 +237,91 @@ internal class PolicyViewModel(
         val count = repository.createSubscriptionGroups(suffix)
         if (count == 0) UiText.Resource(R.string.policy_subscription_groups_none)
         else UiText.Resource(R.string.policy_subscription_groups_created, listOf(count))
+    }
+
+    private val mutableSources = MutableStateFlow<PolicySourceState?>(null)
+
+    /** 「选中的订阅」弹窗；null 表示未打开。 */
+    val sources = mutableSources.asStateFlow()
+
+    /**
+     * 打开「选中的订阅」。读取的对象固定是 `Auto`——Proxy 只是指向它，
+     * 真正决定候选池的是 Auto 的 `providers` / `use_all_providers`。
+     */
+    fun openSources() {
+        if (!visible || mutable.value.stale || mutableSources.value != null) return
+        mutableSources.value = PolicySourceState()
+        viewModelScope.launch {
+            try {
+                val document = repository.openEditor(AUTO_POLICY_TAG)
+                val selection = PolicySourceSelection.of(document.initial)
+                ensureActive()
+                mutableSources.value = PolicySourceState(
+                    document = document,
+                    useAll = selection.useAll,
+                    selected = selection.providers,
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                ensureActive()
+                mutableSources.value = null
+                postNotice(error.toUiText(), isError = true)
+            }
+        }
+    }
+
+    fun toggleSource(tag: String) {
+        mutableSources.update { current ->
+            current?.let {
+                val selected = if (tag in it.selected) it.selected - tag else it.selected + tag
+                it.copy(selected = selected)
+            }
+        }
+    }
+
+    fun setAllSources(value: Boolean) {
+        mutableSources.update { it?.copy(useAll = value) }
+    }
+
+    fun closeSources() {
+        mutableSources.value = null
+    }
+
+    /**
+     * 保存订阅选择。这是改成员集合，会触发一次内核重载，UI 需要提前告知用户。
+     * 失败时保留勾选状态，并尽量刷新文档 revision，便于直接重试。
+     */
+    fun saveSources() {
+        val current = mutableSources.value ?: return
+        val document = current.document ?: return
+        if (current.saving) return
+        val selection = PolicySourceSelection(current.useAll, current.selected)
+        if (!selection.isValid) {
+            postNotice(UiText.Resource(R.string.policy_sources_required), isError = true)
+            return
+        }
+        if (selection == PolicySourceSelection.of(document.initial)) {
+            mutableSources.value = null
+            return
+        }
+        mutableSources.value = current.copy(saving = true)
+        viewModelScope.launch {
+            try {
+                repository.saveGroup(document, selection.applyTo(document.initial))
+                ensureActive()
+                mutableSources.value = null
+                postNotice(UiText.Resource(R.string.policy_sources_saved))
+                refresh()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                ensureActive()
+                val reloaded = runCatching { repository.openEditor(AUTO_POLICY_TAG) }.getOrNull()
+                mutableSources.value = current.copy(document = reloaded ?: document, saving = false)
+                postNotice(error.toUiText(), isError = true)
+            }
+        }
     }
 
     private fun updateGroups(change: suspend () -> UiText) {

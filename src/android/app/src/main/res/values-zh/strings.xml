@@ -727,4 +727,14 @@
     <string name="policy_provider_selected_summary">已选 %1$d 个订阅 · %2$d 个节点</string>
     <string name="policy_provider_selected_count_only">已选 %1$d 个订阅</string>
     <string name="policy_group_all_providers_summary">所有订阅的节点都会进入这个组</string>
+    <string name="policy_sources_title">选中的订阅</string>
+    <string name="policy_sources_all">使用全部订阅</string>
+    <string name="policy_sources_all_summary">以后新增的订阅也会参与自动测速</string>
+    <string name="policy_sources_hint">自动测速只在选中的订阅里挑最快节点；手动选择节点不受影响</string>
+    <string name="policy_sources_reload">应用后内核会重载一次，连接会短暂中断</string>
+    <string name="policy_sources_required">至少选择一个订阅</string>
+    <string name="policy_sources_saved">已更新参与测速的订阅</string>
+    <string name="policy_sources_failed">%1$d 个节点 · 上次更新失败</string>
+    <string name="policy_sources_apply">应用</string>
+    <string name="policy_sources_loading">读取中…</string>
 </resources>

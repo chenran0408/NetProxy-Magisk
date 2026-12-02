@@ -95,6 +95,7 @@ internal fun PolicyScreen(
     viewModel: PolicyViewModel,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val sources by viewModel.sources.collectAsStateWithLifecycle()
     val navigator = LocalNavigator.current
     val snackbar = rememberAppSnackbarHostState()
     val scroll = MiuixScrollBehavior()
@@ -140,6 +141,12 @@ internal fun PolicyScreen(
                                 DropdownItem(
                                     text = stringResource(R.string.node_display_settings),
                                     onClick = { showDisplay = true },
+                                ),
+                                DropdownItem(
+                                    text = stringResource(R.string.policy_sources_title),
+                                    enabled = !state.stale && !state.operating &&
+                                        groups.any { it.tag == "Auto" },
+                                    onClick = viewModel::openSources,
                                 ),
                                 DropdownItem(
                                     text = stringResource(R.string.policy_manage_groups),
@@ -285,6 +292,16 @@ internal fun PolicyScreen(
         }
     }
 
+    }
+
+    sources?.let { current ->
+        PolicySourceDialog(
+            state = current,
+            onToggleAll = viewModel::setAllSources,
+            onToggleProvider = viewModel::toggleSource,
+            onDismiss = viewModel::closeSources,
+            onApply = viewModel::saveSources,
+        )
     }
 
     val target = deleteTarget
