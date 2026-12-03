@@ -3,7 +3,6 @@ package com.fanjv.netproxy.feature.proxy.presentation
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +28,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,7 +71,6 @@ import com.fanjv.netproxy.feature.proxy.data.PROXY_POLICY_TAG
 import com.fanjv.netproxy.feature.proxy.data.autoTagOf
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroup
 import com.fanjv.netproxy.feature.proxy.data.PolicyMember
-import com.fanjv.netproxy.feature.proxy.data.PolicyProviderInfo
 import com.fanjv.netproxy.feature.proxy.data.editablePolicyTypes
 import com.fanjv.netproxy.navigation.LocalNavigator
 import com.fanjv.netproxy.navigation.Route
@@ -105,7 +102,6 @@ internal fun PolicyScreen(
     viewModel: PolicyViewModel,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val sourceInfo by viewModel.sourceInfo.collectAsStateWithLifecycle()
     val navigator = LocalNavigator.current
     val snackbar = rememberAppSnackbarHostState()
     val scroll = MiuixScrollBehavior()
@@ -145,10 +141,6 @@ internal fun PolicyScreen(
     val canManageCurrent = !state.stale && !state.operating && current?.type in editablePolicyTypes
     val currentHasAuto = current != null && allGroups.any { it.tag == autoTagOf(current.tag) }
     val canToggleAuto = canManageCurrent && current?.tag != PROXY_POLICY_TAG && current?.tag != AUTO_POLICY_TAG
-
-    LaunchedEffect(current?.tag) {
-        if (current?.tag == PROXY_POLICY_TAG) viewModel.ensureSourceInfo()
-    }
 
     SnackbarNoticeEffect(state.noticeId, state.notice.resolve(), state.noticeIsError, snackbar, viewModel::clearNotice)
 
@@ -214,19 +206,6 @@ internal fun PolicyScreen(
                                     .deferredTopPadding { 12.dp * (1f - scroll.state.collapsedFraction) },
                             )
                         }
-                        if (tabbed && current?.tag == PROXY_POLICY_TAG && sourceInfo.choices.size > 1) {
-                            SourceChips(
-                                choices = sourceInfo.choices,
-                                details = sourceInfo.details,
-                                useAll = sourceInfo.useAll,
-                                selected = sourceInfo.selected,
-                                enabled = !state.operating && !state.stale,
-                                onAll = viewModel::selectAllSources,
-                                onToggle = viewModel::toggleSource,
-                                modifier = Modifier.padding(bottom = 6.dp)
-                                    .deferredTopPadding { 8.dp * (1f - scroll.state.collapsedFraction) },
-                            )
-                        }
                     },
                 )
             }
@@ -279,18 +258,7 @@ internal fun PolicyScreen(
                         }
                     }
                     shown.forEach { group ->
-                        val members = group.displayMembers(sort, state.live).let { list ->
-                            // 顶部切换了某个订阅时，Proxy 只展示该订阅的节点，内置出口照常保留。
-                            if (group.tag == PROXY_POLICY_TAG && !sourceInfo.useAll && sourceInfo.selected.size == 1) {
-                                val prefix = sourceInfo.selected.single() + "/"
-                                list.filter {
-                                    it.tag == AUTO_POLICY_TAG || it.tag == "direct" || it.tag == "block" ||
-                                        it.tag.startsWith(prefix)
-                                }
-                            } else {
-                                list
-                            }
-                        }
+                        val members = group.displayMembers(sort, state.live)
                         val open = tabbed || group.tag in openTags
                         if (!tabbed) {
                             item(key = "group:${group.tag}", span = { GridItemSpan(maxLineSpan) }) {
@@ -441,68 +409,6 @@ private fun PolicyGroupHeader(name: String, count: Int, expanded: Boolean, onCli
             )
         }
     }
-}
-
-@Composable
-private fun SourceChips(
-    choices: List<String>,
-    details: Map<String, PolicyProviderInfo>,
-    useAll: Boolean,
-    selected: List<String>,
-    enabled: Boolean,
-    onAll: () -> Unit,
-    onToggle: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val failedLabel = stringResource(R.string.policy_source_failed)
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item {
-            SourceChip(
-                text = stringResource(R.string.policy_sources_all),
-                active = useAll,
-                enabled = enabled,
-                onClick = onAll,
-            )
-        }
-        items(count = choices.size) { index ->
-            val provider = choices[index]
-            val info = details[provider]
-            val label = buildString {
-                append(provider)
-                if (info != null && info.nodeCount > 0) append(" · ").append(info.nodeCount)
-                if (info?.failed == true) append(" · ").append(failedLabel)
-            }
-            SourceChip(
-                text = label,
-                active = !useAll && provider in selected,
-                enabled = enabled,
-                onClick = { onToggle(provider) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SourceChip(
-    text: String,
-    active: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Text(
-        text = text,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (active) colorScheme.primaryContainer else colorScheme.surfaceContainer)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        color = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurface,
-        style = MiuixTheme.textStyles.footnote1,
-    )
 }
 
 internal val PolicyMember.displayName: String

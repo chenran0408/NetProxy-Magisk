@@ -1,89 +1,67 @@
 package com.fanjv.netproxy.feature.proxy
 
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDocument
-import com.fanjv.netproxy.feature.proxy.data.PolicySourceSelection
 import com.fanjv.netproxy.feature.proxy.data.parsePolicySection
 import com.fanjv.netproxy.feature.proxy.data.text
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PolicySourcesTest {
     private val source = """
         {"outbounds":[
-          {"type":"selector","tag":"Proxy","outbounds":["Auto"],"default":"Auto"},
+          {"type":"selector","tag":"Proxy","outbounds":["Auto","direct"],"default":"Auto","use_all_providers":true},
           {"type":"urltest","tag":"Auto","outbounds":["block"],"use_all_providers":true},
-          {"type":"block","tag":"block"}]}
+          {"type":"block","tag":"block"},
+          {"type":"direct","tag":"direct"}]}
     """.trimIndent()
 
-    private fun document(revision: String = "r1") = PolicyGroupDocument(
-        outbounds = parsePolicySection(source, "outbounds"),
-        revision = revision,
-        originalTag = "Auto",
-        memberTags = listOf("Proxy", "block", "机场A/香港01"),
+    private fun document(content: String = source) = PolicyGroupDocument(
+        outbounds = parsePolicySection(content, "outbounds"),
+        revision = "r1",
+        originalTag = "Proxy",
+        memberTags = listOf("Proxy", "Auto", "block", "direct", "机场A/香港01"),
         providerChoices = listOf("机场A", "机场B"),
     )
 
-    private fun autoOf(content: String) =
-        parsePolicySection(content, "outbounds").first { it.text("tag") == "Auto" }
-
-    @Test fun explicitSelectionWritesProviderListAndDropsUseAll() {
+    @Test fun proxySelectionAlsoAppliesToGlobalAuto() {
         val document = document()
-        val selection = PolicySourceSelection(useAll = false, providers = listOf("机场B", "机场A"))
+        val draft = document.initial.copy(useAll = false, providers = listOf("机场B", "机场A"))
 
-        val auto = autoOf(document.updated(selection.applyTo(document.initial)))
+        val saved = parsePolicySection(document.updated(draft), "outbounds")
+        val expected = JsonArray(listOf(JsonPrimitive("机场B"), JsonPrimitive("机场A")))
 
-        assertEquals(JsonArray(listOf(JsonPrimitive("机场A"), JsonPrimitive("机场B"))), auto["providers"])
-        // 显式列表必须去掉 use_all_providers，否则全部订阅和指定列表会同时生效。
-        assertNull(auto["use_all_providers"])
-        assertEquals(listOf("block"), (auto["outbounds"] as JsonArray).map { it.toString().trim('"') })
+        for (tag in listOf("Proxy", "Auto")) {
+            val group = saved.single { it.text("tag") == tag }
+            assertEquals(expected, group["providers"])
+            // 显式列表与 use_all_providers 同时存在会让全部订阅又生效。
+            assertNull(group["use_all_providers"])
+        }
     }
 
-    @Test fun allSelectionDropsExplicitList() {
+    @Test fun switchingBackToAllClearsExplicitProvidersOnBoth() {
         val first = document()
-        val explicit = PolicySourceSelection(false, listOf("机场A")).applyTo(first.initial)
-        val second = PolicyGroupDocument(
-            outbounds = parsePolicySection(first.updated(explicit), "outbounds"),
-            revision = "r2",
-            originalTag = "Auto",
-            memberTags = first.memberTags,
-            providerChoices = first.providerChoices,
-        )
+        val explicit = first.updated(first.initial.copy(useAll = false, providers = listOf("机场A")))
+        val second = document(explicit)
 
-        val auto = autoOf(second.updated(PolicySourceSelection(true, emptyList()).applyTo(second.initial)))
+        val saved = parsePolicySection(second.updated(second.initial.copy(useAll = true)), "outbounds")
 
-        assertEquals(JsonPrimitive(true), auto["use_all_providers"])
-        assertNull(auto["providers"])
+        for (tag in listOf("Proxy", "Auto")) {
+            val group = saved.single { it.text("tag") == tag }
+            assertEquals(JsonPrimitive(true), group["use_all_providers"])
+            assertNull(group["providers"])
+        }
     }
 
-    @Test fun emptySelectionIsInvalid() {
-        assertFalse(PolicySourceSelection(false, emptyList()).isValid)
-        assertTrue(PolicySourceSelection(true, emptyList()).isValid)
-        assertTrue(PolicySourceSelection(false, listOf("机场A")).isValid)
-    }
-
-    @Test fun selectionSurvivesRoundTripThroughDraft() {
-        val applied = PolicySourceSelection(false, listOf("机场B", "机场A")).applyTo(document().initial)
-        assertEquals(listOf("机场A", "机场B"), PolicySourceSelection.of(applied).providers)
-        assertFalse(PolicySourceSelection.of(applied).useAll)
-    }
-
-    @Test fun duplicatesCollapseIntoOne() {
-        val applied = PolicySourceSelection(false, listOf("机场A", "机场A")).applyTo(document().initial)
-        assertEquals(listOf("机场A"), applied.providers)
-    }
-
-    @Test fun unrelatedFieldsAreUntouched() {
+    @Test fun autoKeepsItsTestParameters() {
         val document = document()
-        val applied = PolicySourceSelection(false, listOf("机场A")).applyTo(document.initial)
+        val draft = document.initial.copy(useAll = false, providers = listOf("机场A"))
 
-        val auto = autoOf(document.updated(applied))
+        val auto = parsePolicySection(document.updated(draft), "outbounds").single { it.text("tag") == "Auto" }
 
         assertEquals(JsonPrimitive("urltest"), auto["type"])
-        assertEquals(JsonPrimitive("Auto"), auto["tag"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("block"))), auto["outbounds"])
     }
 }

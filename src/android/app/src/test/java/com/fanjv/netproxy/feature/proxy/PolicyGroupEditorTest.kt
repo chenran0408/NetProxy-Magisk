@@ -285,7 +285,7 @@ class PolicyGroupEditorTest {
 
     private val source = """
         {"outbounds":[{"type":"direct","tag":"direct"},
-          {"type":"selector","tag":"Proxy","outbounds":["direct"],"default":"direct","interrupt_exist_connections":true},
+          {"type":"selector","tag":"Proxy","outbounds":["direct"],"default":"direct","interrupt_exist_connections":true,"use_all_providers":true},
           {"type":"block","tag":"block"}]}
     """.trimIndent()
 }

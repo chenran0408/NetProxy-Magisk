@@ -14,7 +14,6 @@ import com.fanjv.netproxy.feature.proxy.data.PolicyRepository
 import com.fanjv.netproxy.feature.proxy.data.AUTO_POLICY_TAG
 import com.fanjv.netproxy.feature.proxy.data.PROXY_POLICY_TAG
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDocument
-import com.fanjv.netproxy.feature.proxy.data.PolicySourceSelection
 import com.fanjv.netproxy.feature.proxy.data.PolicySnapshot
 import com.fanjv.netproxy.feature.proxy.data.editablePolicyTypes
 import com.fanjv.netproxy.feature.proxy.data.withRuntime
@@ -64,14 +63,6 @@ internal data class PolicyState(
     }
 }
 
-/** 代理页顶部的订阅切换器：当前全局 Auto 的订阅范围。 */
-internal data class PolicySourceInfo(
-    val choices: List<String> = emptyList(),
-    val details: Map<String, PolicyProviderInfo> = emptyMap(),
-    val useAll: Boolean = true,
-    val selected: List<String> = emptyList(),
-)
-
 internal data class ManualPolicyTest(
     val coreIdentity: Long,
     val requestedAtSeconds: Long,
@@ -109,7 +100,6 @@ internal class PolicyViewModel(
             changes?.cancel()
             read?.cancel()
             runtimeRead?.cancel()
-            sourceLoad?.cancel()
             mutable.update { it.copy(runtimeConfirmed = false, refreshing = false, manualTests = emptyMap()) }
             return
         }
@@ -233,78 +223,6 @@ internal class PolicyViewModel(
         ) return
         updateGroups {
             repository.deleteGroup(tag, type)
-            UiText.Empty
-        }
-    }
-
-    private val mutableSourceInfo = MutableStateFlow(PolicySourceInfo())
-
-    /** 代理页订阅切换器：只反映全局 `Auto` 的订阅范围。 */
-    val sourceInfo = mutableSourceInfo.asStateFlow()
-
-    private var sourceLoad: Job? = null
-    private var sourceLoading = false
-
-    /**
-     * 代理页切到 `Proxy` 时按需读取订阅范围。放在这里而不是每次刷新都读，
-     * 是为了避免与策略快照的读取互相排队，也省掉一次无谓的配置请求。
-     */
-    fun ensureSourceInfo() {
-        if (sourceLoading || mutableSourceInfo.value.choices.isNotEmpty()) return
-        sourceLoading = true
-        sourceLoad = viewModelScope.launch {
-            try {
-                val document = repository.openEditor(AUTO_POLICY_TAG)
-                ensureActive()
-                val selection = PolicySourceSelection.of(document.initial)
-                mutableSourceInfo.value = PolicySourceInfo(
-                    choices = document.providerChoices,
-                    details = document.providerDetails,
-                    useAll = selection.useAll,
-                    selected = selection.providers,
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // 读不到订阅列表时不打断代理页，切换器保留上一次的值。
-            } finally {
-                sourceLoading = false
-            }
-        }
-    }
-
-    /** 回到「全部订阅」：以后新增的订阅也会自动参与。 */
-    fun selectAllSources() {
-        applySources(PolicySourceSelection(true, emptyList()))
-    }
-
-    /**
-     * 切换某个订阅是否参与测速。取消最后一个时回到「全部订阅」，
-     * 避免出现一个都不选、内核无从取节点的状态。
-     */
-    fun toggleSource(provider: String) {
-        val current = mutableSourceInfo.value
-        applySources(
-            when {
-                current.useAll -> PolicySourceSelection(false, listOf(provider))
-                provider in current.selected -> {
-                    val rest = current.selected - provider
-                    if (rest.isEmpty()) PolicySourceSelection(true, emptyList())
-                    else PolicySourceSelection(false, rest)
-                }
-                else -> PolicySourceSelection(false, current.selected + provider)
-            }
-        )
-    }
-
-    private fun applySources(target: PolicySourceSelection) {
-        val current = mutableSourceInfo.value
-        if (current.useAll == target.useAll && current.selected.sorted() == target.providers.sorted()) return
-        updateGroups {
-            val document = repository.openEditor(AUTO_POLICY_TAG)
-            if (target == PolicySourceSelection.of(document.initial)) return@updateGroups UiText.Empty
-            repository.saveGroup(document, target.applyTo(document.initial))
-            mutableSourceInfo.value = current.copy(useAll = target.useAll, selected = target.providers)
             UiText.Empty
         }
     }

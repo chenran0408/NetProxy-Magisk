@@ -10,6 +10,7 @@ import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDocument
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDraft
 import com.fanjv.netproxy.feature.proxy.data.PolicyRegionPreset
 import com.fanjv.netproxy.feature.proxy.data.PolicyRepository
+import com.fanjv.netproxy.feature.proxy.data.PROXY_POLICY_TAG
 import com.fanjv.netproxy.feature.proxy.data.autoTagOf
 import com.fanjv.netproxy.feature.proxy.data.regionPresets
 import com.fanjv.netproxy.feature.proxy.data.withRegions
@@ -172,6 +173,8 @@ internal data class PolicyEditorState(
             tag.isNotEmpty() && value.hasMembers && tag !in value.outbounds &&
             value.type in base.typeChoices &&
             (!value.addAuto || (value.type == "selector" && base.canAddAuto)) &&
+            // Proxy 的节点全来自订阅范围：关掉「全部」却没指定订阅时，自动组会没有任何候选。
+            (originalTag != PROXY_POLICY_TAG || value.useAll || value.providers.isNotEmpty()) &&
             (if (originalTag != null) value.tag == originalTag
             else tag !in base.memberTags && autoTagOf(tag) !in base.memberTags)
     }

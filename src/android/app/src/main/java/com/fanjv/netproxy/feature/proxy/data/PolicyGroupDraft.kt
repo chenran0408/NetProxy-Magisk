@@ -154,6 +154,14 @@ internal data class PolicyGroupDocument(
         putSources(fields, draft)
         val updated = outbounds.toMutableList()
         if (index == null) updated.add(JsonObject(fields)) else updated[index] = JsonObject(fields)
+        // Proxy 与它引用的全局 Auto 共用同一份订阅范围：否则「自动」会选到手动列表里没有的节点，
+        // 用户在界面上看到两个订阅、点自动却走了第三个订阅的线路。
+        val autoIndex = updated.indexOfFirst { it.text("tag") == AUTO_POLICY_TAG }
+        if (autoIndex >= 0) {
+            val autoFields = updated[autoIndex].toMutableMap()
+            putProviderScope(autoFields, draft)
+            updated[autoIndex] = JsonObject(autoFields)
+        }
         if (draft.addAuto) updated.add(JsonObject(mapOf(
             "type" to JsonPrimitive("urltest"),
             "tag" to JsonPrimitive(AUTO_POLICY_TAG),
@@ -199,6 +207,15 @@ internal data class PolicyGroupDocument(
 }
 
 private fun putSources(fields: MutableMap<String, JsonElement>, draft: PolicyGroupDraft) {
+    putProviderScope(fields, draft)
+    fields.remove("include")
+    fields.remove("exclude")
+    if (draft.include.isNotBlank()) fields["include"] = JsonPrimitive(draft.include)
+    if (draft.exclude.isNotBlank()) fields["exclude"] = JsonPrimitive(draft.exclude)
+}
+
+/** 只写订阅范围，不动筛选条件；给「Proxy 与全局 Auto 保持一致」用。 */
+private fun putProviderScope(fields: MutableMap<String, JsonElement>, draft: PolicyGroupDraft) {
     fields.remove("providers")
     fields.remove("use_all_providers")
     if (draft.useAll) {
@@ -206,10 +223,6 @@ private fun putSources(fields: MutableMap<String, JsonElement>, draft: PolicyGro
     } else if (draft.providers.isNotEmpty()) {
         fields["providers"] = JsonArray(draft.providers.map(::JsonPrimitive))
     }
-    fields.remove("include")
-    fields.remove("exclude")
-    if (draft.include.isNotBlank()) fields["include"] = JsonPrimitive(draft.include)
-    if (draft.exclude.isNotBlank()) fields["exclude"] = JsonPrimitive(draft.exclude)
 }
 
 private fun updateText(fields: MutableMap<String, JsonElement>, key: String, value: String, previous: String) {
