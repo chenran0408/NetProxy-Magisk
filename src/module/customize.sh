@@ -514,18 +514,6 @@ install_bundled_manager() {
     else
       print_warn "管理器安装失败，模块安装继续；未卸载或清除现有应用"
       ui_print "  $install_output"
-      # 管理器与模块必须成对：签名不同或版本更低时 pm 会拒绝安装，留在手机上的旧管理器
-      # 可能无法与本模块建立连接，这里必须把原因说清楚，不能让用户以为只是普通失败。
-      case "$install_output" in
-        *INSTALL_FAILED_UPDATE_INCOMPATIBLE*)
-          ui_print "  → 手机上已有的管理器与本模块签名不同，无法覆盖安装。"
-          ui_print "    请先卸载 com.fanjv.netproxy，再重新刷入本模块。"
-          ;;
-        *INSTALL_FAILED_VERSION_DOWNGRADE*)
-          ui_print "  → 手机上已有的管理器版本更高，无法降级安装。"
-          ui_print "    请刷入与已装管理器版本匹配的模块包，或卸载管理器后重刷本模块。"
-          ;;
-      esac
     fi
   fi
   rm -f "$MODPATH/NetProxy.apk"

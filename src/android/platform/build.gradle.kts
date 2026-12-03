@@ -9,8 +9,6 @@ val sdk = providers.environmentVariable("ANDROID_HOME").orNull ?: local.getPrope
     ?: error("缺少 Android SDK 路径")
 val androidJar = file("$sdk/platforms/android-37.2/android.jar")
 
-// 管理器签名白名单放在文本文件里，编译期生成常量类：换签名只需改文本，
-// 不用动 Java 代码，也避免再出现「只认一个硬编码指纹」的错配。
 val certificatesFile = layout.projectDirectory.file("manager-certificates.txt")
 val generatedCertificates = layout.buildDirectory.dir("generated/certificates")
 val generateCertificates = tasks.register("generateCertificates") {
@@ -36,7 +34,6 @@ val generateCertificates = tasks.register("generateCertificates") {
             appendLine("import java.util.HashSet;")
             appendLine("import java.util.Set;")
             appendLine()
-            appendLine("/** 由 manager-certificates.txt 生成，请勿手改。 */")
             appendLine("final class ManagerCertificates {")
             appendLine("    static final Set<String> ALLOWED = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(")
             digests.forEachIndexed { index, digest ->
