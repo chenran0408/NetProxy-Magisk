@@ -104,6 +104,7 @@
       }
     ],
     "rules": [
+      { "query_type": "AAAA", "rule_set": ["geosite/google", "geosite/youtube"], "action": "predefined", "rcode": "NOERROR" },
       { "clash_mode": "Proxy", "action": "route", "server": "dns-proxy" },
       { "clash_mode": "Direct", "action": "route", "server": "dns-direct" },
       { "action": "evaluate", "server": "dns-proxy" },
