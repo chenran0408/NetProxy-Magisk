@@ -73,6 +73,7 @@ import com.fanjv.netproxy.feature.proxy.data.PROXY_POLICY_TAG
 import com.fanjv.netproxy.feature.proxy.data.autoTagOf
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroup
 import com.fanjv.netproxy.feature.proxy.data.PolicyMember
+import com.fanjv.netproxy.feature.proxy.data.PolicyProviderInfo
 import com.fanjv.netproxy.feature.proxy.data.editablePolicyTypes
 import com.fanjv.netproxy.navigation.LocalNavigator
 import com.fanjv.netproxy.navigation.Route
@@ -216,10 +217,12 @@ internal fun PolicyScreen(
                         if (tabbed && current?.tag == PROXY_POLICY_TAG && sourceInfo.choices.size > 1) {
                             SourceChips(
                                 choices = sourceInfo.choices,
+                                details = sourceInfo.details,
                                 useAll = sourceInfo.useAll,
                                 selected = sourceInfo.selected,
                                 enabled = !state.operating && !state.stale,
-                                onSelect = viewModel::switchSource,
+                                onAll = viewModel::selectAllSources,
+                                onToggle = viewModel::toggleSource,
                                 modifier = Modifier.padding(bottom = 6.dp)
                                     .deferredTopPadding { 8.dp * (1f - scroll.state.collapsedFraction) },
                             )
@@ -443,32 +446,63 @@ private fun PolicyGroupHeader(name: String, count: Int, expanded: Boolean, onCli
 @Composable
 private fun SourceChips(
     choices: List<String>,
+    details: Map<String, PolicyProviderInfo>,
     useAll: Boolean,
     selected: List<String>,
     enabled: Boolean,
-    onSelect: (String?) -> Unit,
+    onAll: () -> Unit,
+    onToggle: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val failedLabel = stringResource(R.string.policy_source_failed)
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(count = choices.size + 1) { index ->
-            val provider = if (index == 0) null else choices[index - 1]
-            val active = if (provider == null) useAll else !useAll && selected == listOf(provider)
-            Text(
-                text = provider ?: stringResource(R.string.policy_sources_all),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (active) colorScheme.primaryContainer else colorScheme.surfaceContainer)
-                    .clickable(enabled = enabled) { if (!active) onSelect(provider) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                color = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurface,
-                style = MiuixTheme.textStyles.footnote1,
+        item {
+            SourceChip(
+                text = stringResource(R.string.policy_sources_all),
+                active = useAll,
+                enabled = enabled,
+                onClick = onAll,
+            )
+        }
+        items(count = choices.size) { index ->
+            val provider = choices[index]
+            val info = details[provider]
+            val label = buildString {
+                append(provider)
+                if (info != null && info.nodeCount > 0) append(" · ").append(info.nodeCount)
+                if (info?.failed == true) append(" · ").append(failedLabel)
+            }
+            SourceChip(
+                text = label,
+                active = !useAll && provider in selected,
+                enabled = enabled,
+                onClick = { onToggle(provider) },
             )
         }
     }
+}
+
+@Composable
+private fun SourceChip(
+    text: String,
+    active: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = text,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (active) colorScheme.primaryContainer else colorScheme.surfaceContainer)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        color = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+        style = MiuixTheme.textStyles.footnote1,
+    )
 }
 
 internal val PolicyMember.displayName: String

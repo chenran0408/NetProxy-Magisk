@@ -700,6 +700,7 @@
     <string name="policy_provider_selected_count_only">%1$d subscriptions</string>
     <string name="policy_sources_title">Selected subscriptions</string>
     <string name="policy_sources_all">Use all subscriptions</string>
+    <string name="policy_source_failed">ошибка обновления</string>
     <string name="policy_sources_reload">Connections drop briefly after applying</string>
     <string name="policy_sources_required">Select at least one subscription</string>
     <string name="policy_sources_saved">Speed test sources updated</string>

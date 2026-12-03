@@ -729,6 +729,7 @@
     <string name="policy_provider_selected_count_only">已选 %1$d 个订阅</string>
     <string name="policy_sources_title">选中的订阅</string>
     <string name="policy_sources_all">使用全部订阅</string>
+    <string name="policy_source_failed">更新失败</string>
     <string name="policy_sources_reload">应用后连接会短暂中断</string>
     <string name="policy_sources_required">至少选择一个订阅</string>
     <string name="policy_sources_saved">已更新参与测速的订阅</string>

@@ -9,6 +9,7 @@ import com.fanjv.netproxy.feature.proxy.data.PolicyDelayStore
 import com.fanjv.netproxy.feature.proxy.data.PolicyDelays
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroup
 import com.fanjv.netproxy.feature.proxy.data.PolicyMember
+import com.fanjv.netproxy.feature.proxy.data.PolicyProviderInfo
 import com.fanjv.netproxy.feature.proxy.data.PolicyRepository
 import com.fanjv.netproxy.feature.proxy.data.AUTO_POLICY_TAG
 import com.fanjv.netproxy.feature.proxy.data.PROXY_POLICY_TAG
@@ -66,6 +67,7 @@ internal data class PolicyState(
 /** 代理页顶部的订阅切换器：当前全局 Auto 的订阅范围。 */
 internal data class PolicySourceInfo(
     val choices: List<String> = emptyList(),
+    val details: Map<String, PolicyProviderInfo> = emptyMap(),
     val useAll: Boolean = true,
     val selected: List<String> = emptyList(),
 )
@@ -257,6 +259,7 @@ internal class PolicyViewModel(
                 val selection = PolicySourceSelection.of(document.initial)
                 mutableSourceInfo.value = PolicySourceInfo(
                     choices = document.providerChoices,
+                    details = document.providerDetails,
                     useAll = selection.useAll,
                     selected = selection.providers,
                 )
@@ -270,17 +273,32 @@ internal class PolicyViewModel(
         }
     }
 
+    /** 回到「全部订阅」：以后新增的订阅也会自动参与。 */
+    fun selectAllSources() {
+        applySources(PolicySourceSelection(true, emptyList()))
+    }
+
     /**
-     * 切换参与测速的订阅。`null` 表示全部订阅。
-     * 这会改写 `Auto` 的 `providers` 并触发一次重载，调用方需要提示连接会短暂中断。
+     * 切换某个订阅是否参与测速。取消最后一个时回到「全部订阅」，
+     * 避免出现一个都不选、内核无从取节点的状态。
      */
-    fun switchSource(provider: String?) {
+    fun toggleSource(provider: String) {
         val current = mutableSourceInfo.value
-        val target = if (provider == null) {
-            PolicySourceSelection(true, emptyList())
-        } else {
-            PolicySourceSelection(false, listOf(provider))
-        }
+        applySources(
+            when {
+                current.useAll -> PolicySourceSelection(false, listOf(provider))
+                provider in current.selected -> {
+                    val rest = current.selected - provider
+                    if (rest.isEmpty()) PolicySourceSelection(true, emptyList())
+                    else PolicySourceSelection(false, rest)
+                }
+                else -> PolicySourceSelection(false, current.selected + provider)
+            }
+        )
+    }
+
+    private fun applySources(target: PolicySourceSelection) {
+        val current = mutableSourceInfo.value
         if (current.useAll == target.useAll && current.selected.sorted() == target.providers.sorted()) return
         updateGroups {
             val document = repository.openEditor(AUTO_POLICY_TAG)
