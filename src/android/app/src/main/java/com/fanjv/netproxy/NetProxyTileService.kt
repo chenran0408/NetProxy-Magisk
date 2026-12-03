@@ -31,7 +31,9 @@ class NetProxyTileService : TileService() {
         super.onClick()
         if (toggleJob?.isActive == true) return
 
-        val currentRunning = lastKnownRunning ?: when (qsTile?.state) {
+        // 先记下点击前的确定状态，动作失败时用它回滚，不能把乐观状态留在磁贴上。
+        val previous = lastKnownRunning
+        val currentRunning = previous ?: when (qsTile?.state) {
             Tile.STATE_ACTIVE -> true
             Tile.STATE_INACTIVE -> false
             else -> false
@@ -45,8 +47,13 @@ class NetProxyTileService : TileService() {
         toggleJob = serviceScope.launch {
             try {
                 repository.action(if (targetRunning) "start" else "stop")
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                val fallback = previous ?: !targetRunning
+                lastKnownRunning = fallback
+                applyTileState(fallback)
+                return@launch
             }
             syncTileState()
         }
@@ -60,7 +67,8 @@ class NetProxyTileService : TileService() {
         }
     }
 
-    private suspend fun syncTileState(): Boolean {
+    /** 返回 null 表示状态未知；此时保留上一次确认值，不把磁贴猜成关闭。 */
+    private suspend fun syncTileState(): Boolean? {
         return try {
             val isRunning = repository.status().state in
                     setOf("preparing", "starting", "ready")
@@ -69,7 +77,7 @@ class NetProxyTileService : TileService() {
             isRunning
         } catch (error: Exception) {
             if (error is CancellationException) throw error
-            lastKnownRunning ?: false
+            null
         }
     }
 

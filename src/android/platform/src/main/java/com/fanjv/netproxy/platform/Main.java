@@ -34,7 +34,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,13 +44,8 @@ import java.util.concurrent.Future;
 
 public final class Main {
     public static final String MANAGER_PACKAGE = "com.fanjv.netproxy";
-    // 允许的签名身份：上游两个正式发布签名（8.6.x/8.7.3 用 bb4f…，8.6.0/8.7.0/8.7.4 用 723e…）
-    // 与 fork 分发签名。新增签名必须同时更新这里的白名单与 CI 校验。
-    // 平台 minSdk 较低，不能使用 Set.of（API 30+），静态初始化 HashSet 保证 app_process 下可用。
-    public static final Set<String> MANAGER_CERTIFICATE_SHA256 = new HashSet<>(Arrays.asList(
-        "723e324ffc0564c20f51557fde05287d3b8695fa84a53da60b69154fa8458813",
-        "bb4fe14a20c3f248d02d1b698156f24e823f70d1dbca76ef34c4d1a3b01c8265",
-        "b86a4a1d5ca870ea986585714fd2e9d349a6679fc8d7e1e682e1594d7c2c89c0"));
+    // 白名单由 manager-certificates.txt 在编译期生成，换签名只改文本文件。
+    public static final Set<String> MANAGER_CERTIFICATE_SHA256 = ManagerCertificates.ALLOWED;
     private static final String AUTHORITY = MANAGER_PACKAGE + ".connection";
     private static final int INPUT_LIMIT = 64 * 1024;
     private static final int ICON_SIZE = 128;
@@ -210,45 +204,88 @@ public final class Main {
         }
     }
 
-    private static ProviderInfo verifyManager(PackageManager manager) throws Exception {
-        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
-        PackageInfo installed = manager.getPackageInfo(MANAGER_PACKAGE, flags);
-        if (installed.applicationInfo == null || installed.applicationInfo.uid / 100000 != 0) throw new SecurityException();
-        String[] packages = manager.getPackagesForUid(installed.applicationInfo.uid);
+    // 管理器可以装在工作资料、分身等任意用户下：逐个用户查找，命中即返回该用户的目标。
+    private static ManagerTarget verifyManager(Context context) throws Exception {
+        UserManager users = context.getSystemService(UserManager.class);
+        List<?> all = (List<?>) UserManager.class.getMethod("getUsers").invoke(users);
+        for (Object user : all) {
+            int userId = user.getClass().getField("id").getInt(user);
+            if (userId < 0 || userId > 21474) continue;
+            Context userContext = (Context) Context.class.getMethod("createContextAsUser", UserHandle.class, int.class)
+                .invoke(context, UserHandle.getUserHandleForUid(userId * 100000), 0);
+            ManagerTarget target = inspectUser(userContext, userId);
+            if (target != null) return target;
+        }
+        throw new SecurityException();
+    }
+
+    // 返回 null 表示该用户没装管理器；装了但校验不通过一律抛异常，避免退化成「换个用户绕过」。
+    private static ManagerTarget inspectUser(Context context, int userId) throws Exception {
+        PackageManager manager = context.getPackageManager();
+        int flags = (Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES)
+            | PackageManager.GET_PROVIDERS;
+        PackageInfo installed;
+        try {
+            installed = manager.getPackageInfo(MANAGER_PACKAGE, flags);
+        } catch (PackageManager.NameNotFoundException missing) {
+            return null;
+        }
+        if (installed.applicationInfo == null) return null;
+        int uid = installed.applicationInfo.uid;
+        if (uid / 100000 != userId) throw new SecurityException();
+        String[] packages = manager.getPackagesForUid(uid);
         if (packages == null || packages.length != 1 || !MANAGER_PACKAGE.equals(packages[0])) throw new SecurityException();
         Signature[] signers = Build.VERSION.SDK_INT >= 28 ? installed.signingInfo.getApkContentsSigners() : installed.signatures;
-        if (signers == null || signers.length != 1 || !MANAGER_CERTIFICATE_SHA256.contains(digest(signers[0].toByteArray()))) throw new SecurityException();
-        ProviderInfo provider = manager.resolveContentProvider(AUTHORITY, 0);
-        if (provider == null || !MANAGER_PACKAGE.equals(provider.packageName)
-            || provider.applicationInfo.uid != installed.applicationInfo.uid || provider.exported) throw new SecurityException();
-        return provider;
+        if (signers == null || signers.length == 0) throw new SecurityException();
+        for (Signature signer : signers) {
+            if (!MANAGER_CERTIFICATE_SHA256.contains(digest(signer.toByteArray()))) throw new SecurityException();
+        }
+        if (installed.providers == null) throw new SecurityException();
+        for (ProviderInfo provider : installed.providers) {
+            if (!AUTHORITY.equals(provider.authority) && !(provider.authority != null
+                && Arrays.asList(provider.authority.split(";")).contains(AUTHORITY))) continue;
+            if (!MANAGER_PACKAGE.equals(provider.packageName) || provider.applicationInfo == null
+                || provider.applicationInfo.uid != uid || provider.exported) throw new SecurityException();
+            return new ManagerTarget(userId, uid, context);
+        }
+        throw new SecurityException();
+    }
+
+    private static final class ManagerTarget {
+        final int userId;
+        final int uid;
+        final Context context;
+
+        ManagerTarget(int userId, int uid, Context context) {
+            this.userId = userId;
+            this.uid = uid;
+            this.context = context;
+        }
     }
 
     private static JSONObject provision(Context context, JSONObject connection) throws Exception {
-        PackageManager manager = context.getPackageManager();
-        verifyManager(manager);
+        ManagerTarget target = verifyManager(context);
         Class<?> activityType = Class.forName("android.app.IActivityManager");
         Object activity = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
         IBinder token = new Binder();
         // app_process 不在应用进程表中，必须使用系统外部 Provider 入口，并显式归还引用。
         Object holder = Build.VERSION.SDK_INT >= 29
             ? activityType.getMethod("getContentProviderExternal", String.class, int.class, IBinder.class, String.class)
-                .invoke(activity, AUTHORITY, 0, token, "NetProxy")
+                .invoke(activity, AUTHORITY, target.userId, token, "NetProxy")
             : activityType.getMethod("getContentProviderExternal", String.class, int.class, IBinder.class)
-                .invoke(activity, AUTHORITY, 0, token);
+                .invoke(activity, AUTHORITY, target.userId, token);
         if (holder == null) throw new IllegalStateException();
         try {
-            ProviderInfo expected = verifyManager(manager);
             ProviderInfo bound = (ProviderInfo) holder.getClass().getField("info").get(holder);
-            if (!MANAGER_PACKAGE.equals(bound.packageName) || bound.exported
-                || bound.applicationInfo.uid != expected.applicationInfo.uid) throw new SecurityException();
+            if (bound == null || !MANAGER_PACKAGE.equals(bound.packageName) || bound.exported
+                || bound.applicationInfo == null || bound.applicationInfo.uid != target.uid) throw new SecurityException();
             Object remote = holder.getClass().getField("provider").get(holder);
             Class<?> providerType = Class.forName("android.content.IContentProvider");
             ContentProviderClient client = Build.VERSION.SDK_INT >= 29
                 ? (ContentProviderClient) ContentProviderClient.class.getConstructor(ContentResolver.class, providerType, String.class, boolean.class)
-                    .newInstance(context.getContentResolver(), remote, AUTHORITY, true)
+                    .newInstance(target.context.getContentResolver(), remote, AUTHORITY, true)
                 : (ContentProviderClient) ContentProviderClient.class.getDeclaredConstructor(ContentResolver.class, providerType, boolean.class)
-                    .newInstance(context.getContentResolver(), remote, true);
+                    .newInstance(target.context.getContentResolver(), remote, true);
             try (ContentProviderClient provider = client) {
                 Bundle extras = new Bundle();
                 extras.putString("connection", connection.toString());
@@ -258,7 +295,7 @@ public final class Main {
         } finally {
             if (Build.VERSION.SDK_INT >= 29) {
                 activityType.getMethod("removeContentProviderExternalAsUser", String.class, IBinder.class, int.class)
-                    .invoke(activity, AUTHORITY, token, 0);
+                    .invoke(activity, AUTHORITY, token, target.userId);
             } else {
                 activityType.getMethod("removeContentProviderExternal", String.class, IBinder.class)
                     .invoke(activity, AUTHORITY, token);

@@ -1,0 +1,13 @@
+# 允许向模块后台交付连接资料的管理器签名白名单。
+#
+# 每行一个指纹：管理器 APK 签名证书 DER 的 SHA-256（64 位小写十六进制），不是 APK 本身的摘要。
+# 取指纹：
+#   apksigner verify --print-certs NetProxy.apk | sed -n 's/.*certificate SHA-256 digest: //p'
+# 修改本文件后必须重新编译 bin/android-platform.dex，运行时才会使用新列表；CI 会校验
+# 构建出来的 APK 签名确实在本列表中，避免「管理器装得上、后台不认」的错配。
+#
+# 上游正式签名：8.6.0 / 8.7.0 / 8.7.4 使用 723e…，8.6.3 ~ 8.6.9 与 8.7.3 使用 bb4f…
+723e324ffc0564c20f51557fde05287d3b8695fa84a53da60b69154fa8458813
+bb4fe14a20c3f248d02d1b698156f24e823f70d1dbca76ef34c4d1a3b01c8265
+# fork 本地构建（Android debug keystore）签名
+b86a4a1d5ca870ea986585714fd2e9d349a6679fc8d7e1e682e1594d7c2c89c0

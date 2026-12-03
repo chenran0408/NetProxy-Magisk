@@ -120,5 +120,5 @@ runs:
         APK_SIGNER="$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$SIGNED_APK" \
           | sed -n 's/.*certificate SHA-256 digest: \([a-f0-9]\{64\}\).*/\1/p' | head -n 1)"
         test "${#APK_SIGNER}" -eq 64
-        grep -qF "\"$APK_SIGNER\"" src/android/platform/src/main/java/com/fanjv/netproxy/platform/Main.java
+        grep -qE "^${APK_SIGNER}([[:space:]]|$)" src/android/platform/manager-certificates.txt
         install -m 0644 "$SIGNED_APK" src/module/NetProxy.apk
