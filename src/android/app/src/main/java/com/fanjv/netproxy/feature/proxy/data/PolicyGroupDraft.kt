@@ -144,12 +144,13 @@ internal data class PolicyGroupDocument(
                 else -> emptyList()
             }.forEach(fields::remove)
         }
-        updateText(fields, "default", if (draft.type == "selector") draft.defaultMember else "", initial.defaultMember)
+        updateText(fields, "default", if (draft.type == "selector") draft.scopedDefault() else "", initial.defaultMember)
         if (draft.type == "urltest") {
             updateText(fields, "url", draft.testUrl, initial.testUrl)
             updateText(fields, "interval", draft.testInterval, initial.testInterval)
         }
-        val members = if (draft.addAuto) (draft.outbounds + AUTO_POLICY_TAG).distinct() else draft.outbounds
+        val members = (if (draft.addAuto) (draft.outbounds + AUTO_POLICY_TAG).distinct() else draft.outbounds)
+            .filter(draft::withinScope)
         updateNames(fields, "outbounds", members, initial.outbounds)
         putSources(fields, draft)
         val updated = outbounds.toMutableList()
@@ -205,6 +206,22 @@ internal data class PolicyGroupDocument(
         return JsonObject(mapOf("outbounds" to JsonArray(result))).toString()
     }
 }
+
+/**
+ * 节点 tag 形如 `<订阅>/<节点>`，只有它受订阅范围约束；
+ * 内置出口与自建组 tag 不含斜杠，始终保留。
+ */
+private fun PolicyGroupDraft.withinScope(tag: String): Boolean =
+    !tag.contains('/') || useAll || tag.substringBefore('/') in providers
+
+/**
+ * 当前订阅范围下仍然有效的默认成员。
+ *
+ * 收窄订阅后，原先手选的节点可能已不在候选里，内核会以
+ * `default outbound not found` 拒绝启动，所以这里回退为空、由内核取首个成员。
+ */
+private fun PolicyGroupDraft.scopedDefault(): String =
+    defaultMember.takeIf(::withinScope).orEmpty()
 
 private fun putSources(fields: MutableMap<String, JsonElement>, draft: PolicyGroupDraft) {
     putProviderScope(fields, draft)

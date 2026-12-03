@@ -55,6 +55,50 @@ class PolicySourcesTest {
         }
     }
 
+    @Test fun narrowingSubscriptionsDropsStaleDefaultAndNodeMembers() {
+        val pinned = """
+            {"outbounds":[
+              {"type":"selector","tag":"Proxy","outbounds":["Auto","block","direct","一分/🇯🇵AWS日本2号"],
+               "default":"一分/🇯🇵AWS日本2号","use_all_providers":true},
+              {"type":"urltest","tag":"Auto","outbounds":["block"],"use_all_providers":true},
+              {"type":"block","tag":"block"},
+              {"type":"direct","tag":"direct"}]}
+        """.trimIndent()
+        val document = document(pinned)
+
+        val saved = parsePolicySection(
+            document.updated(document.initial.copy(useAll = false, providers = listOf("1T", "柚子"))),
+            "outbounds",
+        )
+        val proxy = saved.single { it.text("tag") == "Proxy" }
+
+        // 指向被排除订阅的默认节点会让内核直接拒绝启动。
+        assertNull(proxy["default"])
+        assertEquals(
+            listOf("Auto", "block", "direct"),
+            (proxy["outbounds"] as JsonArray).map { it.toString().trim('"') },
+        )
+    }
+
+    @Test fun keepingAllSubscriptionsKeepsPinnedDefault() {
+        val pinned = """
+            {"outbounds":[
+              {"type":"selector","tag":"Proxy","outbounds":["Auto","block","一分/🇯🇵AWS日本2号"],
+               "default":"一分/🇯🇵AWS日本2号","use_all_providers":true},
+              {"type":"urltest","tag":"Auto","outbounds":["block"],"use_all_providers":true},
+              {"type":"block","tag":"block"},
+              {"type":"direct","tag":"direct"}]}
+        """.trimIndent()
+        val document = document(pinned)
+
+        val proxy = parsePolicySection(
+            document.updated(document.initial.copy(providers = listOf("1T"), useAll = true)),
+            "outbounds",
+        ).single { it.text("tag") == "Proxy" }
+
+        assertEquals(JsonPrimitive("一分/🇯🇵AWS日本2号"), proxy["default"])
+    }
+
     @Test fun autoKeepsItsTestParameters() {
         val document = document()
         val draft = document.initial.copy(useAll = false, providers = listOf("机场A"))
