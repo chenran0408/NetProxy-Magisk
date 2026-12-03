@@ -108,7 +108,7 @@ internal enum class PolicyRegionPreset(private val aliases: String, val label: S
         get() = "(?i)^[^/]+/$nodePattern"
 
     val tag: String
-        get() = "$label Auto"
+        get() = label
 
     /** 编译结果缓存：`available()` 会对每个节点跑一遍全部地区，重复编译代价没必要。 */
     private val nodeRegex: Regex by lazy(LazyThreadSafetyMode.PUBLICATION) { Regex("(?i)^$nodePattern") }
@@ -130,8 +130,8 @@ internal enum class PolicyRegionPreset(private val aliases: String, val label: S
          * 做法是「先按别名粗筛，再重新生成后要求字符串完全相等」：只有由本预设生成的组合才会相等，
          * 用户手写的正则即便包含「香港」也不会被误判成地区模式。
          */
-        fun selectionOf(include: String, type: String = "urltest"): List<PolicyRegionPreset> {
-            if (type != "urltest" || include.isBlank()) return emptyList()
+        fun selectionOf(include: String, type: String = "selector"): List<PolicyRegionPreset> {
+            if (include.isBlank()) return emptyList()
             val candidates = entries.filter { it.aliases in include }
             if (candidates.isEmpty()) return emptyList()
             return if (candidates.combinedInclude == include) candidates else emptyList()
@@ -150,9 +150,8 @@ internal enum class PolicyRegionPreset(private val aliases: String, val label: S
 /**
  * 把一组地区应用到草稿上。
  *
- * - 类型切为 urltest：地区内自动测速，用户不需要理解 URLTest
- * - 成员只保留 block：一个节点都没匹配上时落到拦截，而不是悄悄直连
- * - `include` 生成为「命中任一地区即入选」
+ * - 只写 `include` 与订阅范围：外层手动选择、内层自动测速由 `updated()` 统一生成
+ * - `include` 生成为「命中任一地区即入选」，两层共用同一份条件
  * - 组名只在原本为空（或仍是上一个地区预设名）时才替换，不覆盖用户自己起的名字
  * - 已有组必须保留原 tag，后端 `updated()` 用 require 禁止改名
  */
@@ -165,11 +164,12 @@ internal fun PolicyGroupDraft.withRegions(
     val nextTag = presets.combinedTag
     return copy(
         tag = originalTag ?: tag.takeUnless { it.isBlank() || it == regionPresets.combinedTag } ?: nextTag,
-        type = "urltest",
-        outbounds = listOf(blockTag),
+        type = "selector",
+        outbounds = emptyList(),
         useAll = useAll || providers.isEmpty(),
         defaultMember = "",
         include = presets.combinedInclude,
+        autoEnabled = true,
     )
 }
 
@@ -181,9 +181,9 @@ internal val PolicyGroupDraft.regionPreset: PolicyRegionPreset?
 internal val PolicyGroupDraft.regionPresets: List<PolicyRegionPreset>
     get() = PolicyRegionPreset.selectionOf(include, type)
 
-/** 组名用的地区组合，例如「香港+日本 Auto」。按枚举顺序拼接，保证同样选择总能得到同样名字。 */
+/** 组名用的地区组合，例如「香港+日本」。按枚举顺序拼接，保证同样选择总能得到同样名字。 */
 internal val List<PolicyRegionPreset>.combinedTag: String
-    get() = if (isEmpty()) "" else sortedBy { it.ordinal }.joinToString("+") { it.label } + " Auto"
+    get() = if (isEmpty()) "" else sortedBy { it.ordinal }.joinToString("+") { it.label }
 
 /** 生成 `include` 正则；单地区时保持原有形式，多地区合并为「命中任一」。 */
 internal val List<PolicyRegionPreset>.combinedInclude: String

@@ -99,7 +99,9 @@ class PolicyGroupEditorTest {
                 writes++
                 request.assertConfig("PUT", "singbox/outbounds", "r1")
                 val groups = parsePolicySection(request.text("content"), "outbounds")
-                assertEquals(JsonPrimitive("Auto"), groups.last()["tag"])
+                assertEquals(JsonPrimitive("Work"), groups[groups.size - 2]["tag"])
+                assertEquals(JsonPrimitive("selector"), groups[groups.size - 2]["type"])
+                assertEquals(JsonPrimitive("Work Auto"), groups.last()["tag"])
                 assertEquals(JsonPrimitive("urltest"), groups.last()["type"])
                 assertEquals(JsonPrimitive("3m"), groups.last()["interval"])
                 apiSuccess("""{"revision":"r2"}""")
@@ -120,81 +122,9 @@ class PolicyGroupEditorTest {
         val document = repository.openEditor(null)
         assertEquals(listOf("direct", "Proxy", "block", "WireGuard"), document.memberTags)
         assertEquals(listOf("native", "Local"), document.providerChoices)
-        repository.saveGroup(document, document.initial.copy(tag = "Auto", type = "urltest",
-            outbounds = listOf("direct"), testInterval = "3m"))
+        repository.saveGroup(document, document.initial.copy(tag = "Work", testInterval = "3m"))
         assertEquals(1, writes)
     }
-
-    @Test fun createsOneSelectorPerEligibleSubscriptionInASingleWrite() = runBlocking {
-        val original = parsePolicySection(source, "outbounds")
-        val existing = original + parsePolicySection("""
-            {"outbounds":[{"tag":"Existing","type":"selector","providers":"Work"},
-              {"tag":"Office (Subscription) (2)","type":"direct"}]}
-        """.trimIndent(), "outbounds")
-        var content = """{"outbounds":${JsonArray(existing)}}"""
-        var writes = 0
-        val client = ModuleApiClient(TestApiTransport { request ->
-            if (request.mutation) {
-                writes++
-                request.assertConfig("PUT", "singbox/outbounds", "r1")
-                content = request.text("content")
-                val groups = parsePolicySection(content, "outbounds")
-                assertEquals(existing, groups.take(existing.size))
-                val added = groups.drop(existing.size)
-                assertEquals(listOf("Office (Subscription) (3)", "Office (2) (Subscription) (2)"), added.map { it.text("tag") })
-                assertEquals(listOf("Office", "Office (2)"), added.map {
-                    assertEquals(setOf("tag", "type", "providers"), it.keys)
-                    assertEquals("selector", it.text("type"))
-                    ((it.getValue("providers") as JsonArray).single() as JsonPrimitive).content
-                })
-                apiSuccess("""{"revision":"r2"}""")
-            } else when (request.path) {
-                "/config" -> when (request.target) {
-                    "singbox/outbounds" -> configResponse(content)
-                    "singbox/endpoints" -> configResponse("""{"endpoints":[{"tag":"Office (Subscription)"}]}""")
-                    "singbox/providers" -> configResponse("{}")
-                    else -> error("Unexpected target")
-                }
-                "/subscriptions" -> apiSuccess("""
-                    [
-                      {"id":"s1","name":"Office","type":"subscription","node_count":2,"runtime_tag":"Office"},
-                      {"id":"s2","name":"Office (2)","type":"subscription","node_count":1,"runtime_tag":"Office (2)"},
-                      {"id":"s3","name":"Work","type":"subscription","node_count":1,"runtime_tag":"Work"},
-                      {"id":"s4","name":"Empty","type":"subscription","node_count":0,"runtime_tag":"Empty"},
-                      {"id":"local","name":"Office (2) (Subscription)","type":"local","node_count":0,"runtime_tag":"Office (2) (Subscription)"},
-                      {"id":"local2","name":"Local","type":"local","node_count":3,"runtime_tag":"Local"}
-                    ]
-                """.trimIndent())
-                else -> error("Unexpected request")
-            }
-        })
-        val repository = PolicyRepository(client)
-        assertEquals(2, repository.createSubscriptionGroups("Subscription"))
-        assertEquals(0, repository.createSubscriptionGroups("Another locale"))
-        assertEquals(1, writes)
-    }
-
-    @Test fun doesNotReplaySubscriptionGroupCreationOnRevisionConflict() = runBlocking {
-        var writes = 0
-        val client = ModuleApiClient(TestApiTransport { request ->
-            when {
-                request.mutation -> {
-                    writes++
-                    request.assertConfig("PUT", "singbox/outbounds", "r1")
-                    ModuleHttpResponse(409, """{"schema":1,"ok":false,"code":"config.conflict","message":"Reload","data":null}""")
-                }
-                request.path == "/subscriptions" -> apiSuccess(
-                    """[{"id":"s1","name":"Work","type":"subscription","node_count":1,"runtime_tag":"Work"}]"""
-                )
-                request.target == "singbox/outbounds" -> configResponse(source)
-                else -> configResponse("{}")
-            }
-        })
-        val error = runCatching { PolicyRepository(client).createSubscriptionGroups("Subscription") }.exceptionOrNull()
-        assertEquals("config.conflict", (error as? ModuleApiException)?.resultCode)
-        assertEquals(1, writes)
-    }
-
     @Test fun convertsAnExistingSelectorWithTheSameTagAndRevision() = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
         val original = parsePolicySection(source, "outbounds")
@@ -251,8 +181,8 @@ class PolicyGroupEditorTest {
 
             vm.toggleRegion(PolicyRegionPreset.HK)
             val hongKong = vm.editor.value!!.draft!!
-            assertEquals("urltest", hongKong.type)
-            assertEquals(listOf("block"), hongKong.outbounds)
+            assertEquals("selector", hongKong.type)
+            assertEquals(emptyList<String>(), hongKong.outbounds)
             assertEquals(PolicyRegionPreset.HK.include, hongKong.include)
             // 编辑已有组不能改名，后端 updated() 用 require 禁止。
             assertEquals("Proxy", hongKong.tag)
@@ -275,23 +205,45 @@ class PolicyGroupEditorTest {
         }
     }
 
-    @Test fun dropsOnlyIncompatibleOptionsWhenSwitchingType() {
-        val original = parsePolicySection("""
-            {"outbounds":[{"type":"urltest","tag":"Work","outbounds":["direct"],"providers":["Local"],
-                "include":"JP","url":"https://example.invalid","interval":"3m","tolerance":50,
-                "idle_timeout":"10m","fallback":{"enabled":true},"interrupt_exist_connections":true}]}
-        """.trimIndent(), "outbounds")
+    @Test fun savesAManagedGroupAsASelectorWithAnInnerUrlTest() {
+        val original = parsePolicySection(
+            """{"outbounds":[{"type":"selector","tag":"Work","outbounds":["direct"]}]}""",
+            "outbounds",
+        )
         val doc = PolicyGroupDocument(original, "r1", "Work", listOf("direct", "Work"), listOf("Local"))
-        assertEquals(original, parsePolicySection(doc.updated(doc.initial), "outbounds"))
-        val next = parsePolicySection(
-            doc.updated(doc.initial.copy(type = "selector", defaultMember = "direct")), "outbounds",
-        ).single()
-        assertEquals(JsonPrimitive("selector"), next["type"])
-        assertEquals(JsonPrimitive("direct"), next["default"])
-        for (field in listOf("tag", "outbounds", "providers", "include", "interrupt_exist_connections")) {
-            assertEquals(original.single()[field], next[field])
-        }
-        assertTrue(listOf("url", "interval", "tolerance", "idle_timeout", "fallback").none(next::containsKey))
+        val saved = parsePolicySection(
+            doc.updated(doc.initial.copy(
+                autoEnabled = true, useAll = false, providers = listOf("Local"), include = "JP", testInterval = "3m",
+            )),
+            "outbounds",
+        )
+        val outer = saved.single { it.text("tag") == "Work" }
+        val inner = saved.single { it.text("tag") == "Work Auto" }
+        assertEquals(JsonPrimitive("selector"), outer["type"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("Work Auto"))), outer["outbounds"])
+        assertEquals(JsonPrimitive("Work Auto"), outer["default"])
+        assertEquals(JsonPrimitive("JP"), outer["include"])
+        assertEquals(JsonPrimitive("urltest"), inner["type"])
+        assertEquals(JsonPrimitive("3m"), inner["interval"])
+        assertEquals(JsonPrimitive("JP"), inner["include"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("Local"))), inner["providers"])
+    }
+
+    @Test fun disablingAutoLeavesAPlainSelector() {
+        val original = parsePolicySection(
+            """{"outbounds":[{"type":"selector","tag":"Work","outbounds":["Work Auto"],"default":"Work Auto",
+                "providers":["Local"]},
+                {"type":"urltest","tag":"Work Auto","outbounds":["block"],"providers":["Local"]}]}""",
+            "outbounds",
+        )
+        val doc = PolicyGroupDocument(original, "r1", "Work", listOf("direct", "Work", "Work Auto"), listOf("Local"))
+        assertTrue(doc.initial.autoEnabled)
+        val saved = parsePolicySection(doc.updated(doc.initial.copy(autoEnabled = false)), "outbounds")
+        assertEquals(1, saved.size)
+        assertEquals(JsonPrimitive("selector"), saved.single()["type"])
+        assertFalse(saved.single().containsKey("outbounds"))
+        assertFalse(saved.single().containsKey("default"))
+        assertEquals(JsonArray(listOf(JsonPrimitive("Local"))), saved.single()["providers"])
     }
 
     @Test fun aRevisionConflictKeepsTheDraftAndDoesNotReplayTheWrite() = runBlocking {

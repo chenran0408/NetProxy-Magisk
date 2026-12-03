@@ -53,6 +53,7 @@ import com.fanjv.netproxy.core.ui.component.CardItem
 import com.fanjv.netproxy.core.ui.component.groupedCardSection
 import com.fanjv.netproxy.core.ui.component.rememberBlurBackdrop
 import com.fanjv.netproxy.core.ui.resolve
+import com.fanjv.netproxy.feature.proxy.data.PROXY_POLICY_TAG
 import com.fanjv.netproxy.feature.proxy.data.PolicyRegionPreset
 import com.fanjv.netproxy.feature.proxy.data.regionPresets
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -80,7 +81,6 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 private enum class PolicyPicker(val title: Int) {
-    Members(R.string.policy_group_members),
     Providers(R.string.policy_group_providers),
 }
 
@@ -106,7 +106,6 @@ internal fun PolicyGroupEditorScreen(
     val focus = LocalFocusManager.current
     var picker by rememberSaveable { mutableStateOf<PolicyPicker?>(null) }
     var advanced by rememberSaveable { mutableStateOf(false) }
-    var pendingRegion by remember { mutableStateOf<PolicyRegionPreset?>(null) }
     // 选择器里每行的补充说明需要预先解析文案，避免在非 Composable 的 lambda 里取资源。
     val providerNodeCountFormat = stringResource(R.string.policy_provider_node_count)
     val providerFailedLabel = stringResource(R.string.policy_provider_update_failed)
@@ -185,58 +184,18 @@ internal fun PolicyGroupEditorScreen(
                             }
                         })
                     }
-                    add(CardItem("type") {
-                        val types = document.typeChoices
-                        OverlayDropdownPreference(
-                            title = stringResource(R.string.policy_group_type),
-                            items = policyTypeLabels(
-                                types,
-                                selector = stringResource(R.string.policy_type_selector),
-                                urltest = stringResource(R.string.policy_type_urltest),
-                                loadbalance = stringResource(R.string.policy_type_loadbalance),
-                            ),
-                            selectedIndex = types.indexOf(draft.type).coerceAtLeast(0),
-                            enabled = enabled,
-                            onSelectedIndexChange = { index ->
-                                val type = types[index]
-                                change { it.copy(type = type, addAuto = it.addAuto && type == "selector") }
-                            },
-                        )
-                    })
-                    if (state?.regions.orEmpty().isNotEmpty()) add(CardItem("region") {
+                    if (tag != PROXY_POLICY_TAG && state?.regions.orEmpty().isNotEmpty()) add(CardItem("region") {
                         RegionChips(
                             presets = state?.regions.orEmpty(),
                             selected = draft.regionPresets,
                             enabled = enabled,
-                            onSelect = { preset ->
-                                // 已有固定成员时先确认，避免用户莫名丢掉已选节点。
-                                if (draft.outbounds.isNotEmpty() && draft.regionPresets.isEmpty()) {
-                                    pendingRegion = preset
-                                } else {
-                                    viewModel.toggleRegion(preset)
-                                }
-                            },
+                            onSelect = { preset -> viewModel.toggleRegion(preset) },
                             onClear = viewModel::clearRegion,
                         )
                     })
                 }, titleTopPadding = 12.dp)
 
                 groupedCardSection("sources", { stringResource(R.string.policy_group_sources) }, buildList {
-                    if (draft.type == "selector" && document.canAddAuto) add(CardItem("add_auto") {
-                        SwitchPreference(
-                            title = stringResource(R.string.policy_add_auto),
-                            summary = stringResource(R.string.policy_add_auto_summary),
-                            checked = draft.addAuto,
-                            enabled = enabled,
-                            onCheckedChange = { value -> change { it.copy(addAuto = value) } },
-                        )
-                    })
-                    add(CardItem("members") {
-                        PolicyPickerPreference(PolicyPicker.Members, draft.outbounds.size, enabled) {
-                            focus.clearFocus()
-                            picker = PolicyPicker.Members
-                        }
-                    })
                     add(CardItem("all_providers") {
                         SwitchPreference(
                             title = stringResource(R.string.policy_group_all_providers),
@@ -277,49 +236,26 @@ internal fun PolicyGroupEditorScreen(
                             }
                         }
                     })
-                    if (draft.useAll || draft.providers.isNotEmpty()) add(CardItem("node_hint") {
-                        Text(
-                            stringResource(R.string.policy_group_node_hint),
-                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            color = colorScheme.onSurfaceVariantSummary,
-                            style = MiuixTheme.textStyles.footnote1,
-                        )
-                    })
                 })
 
-                if (draft.type == "selector") {
-                    groupedCardSection("behavior", { stringResource(R.string.policy_group_behavior) }, listOf(CardItem("default") {
-                        val defaults = (listOf("") + draft.outbounds + draft.defaultMember).distinct()
-                        OverlayDropdownPreference(
-                            title = stringResource(R.string.policy_group_default),
-                            items = defaults.map {
-                                if (it.isEmpty()) {
-                                    stringResource(R.string.policy_group_default_auto)
-                                } else {
-                                    policyMemberLabel(it)
-                                }
-                            },
-                            selectedIndex = defaults.indexOf(draft.defaultMember).coerceAtLeast(0),
-                            enabled = enabled,
-                            onSelectedIndexChange = { index -> change { it.copy(defaultMember = defaults[index]) } },
-                        )
-                    }))
-                } else if (draft.type == "urltest") {
+                if (tag != PROXY_POLICY_TAG) {
                     groupedCardSection("behavior", { stringResource(R.string.policy_group_behavior) }, listOf(
-                        CardItem("url") {
-                            PolicyField(R.string.policy_group_test_url, draft.testUrl, enabled, first = true) { value ->
-                                change { it.copy(testUrl = value.trim()) }
+                        CardItem("interval") {
+                            PolicyField(R.string.policy_group_test_interval, draft.testInterval, enabled, first = true) { value ->
+                                change { it.copy(testInterval = value.trim()) }
                             }
                         },
-                        CardItem("interval") {
-                            PolicyField(R.string.policy_group_test_interval, draft.testInterval, enabled) { value ->
-                                change { it.copy(testInterval = value.trim()) }
+                        CardItem("url") {
+                            PolicyField(R.string.policy_group_test_url, draft.testUrl, enabled) { value ->
+                                change { it.copy(testUrl = value.trim()) }
                             }
                         },
                     ))
                 }
 
-                if (draft.useAll || draft.providers.isNotEmpty() || draft.include.isNotEmpty() || draft.exclude.isNotEmpty()) {
+                if (tag != PROXY_POLICY_TAG &&
+                    (draft.useAll || draft.providers.isNotEmpty() || draft.include.isNotEmpty() || draft.exclude.isNotEmpty())
+                ) {
                     groupedCardSection("advanced", { stringResource(R.string.inbound_advanced) }, buildList {
                         add(CardItem("filters") {
                             BasicComponent(
@@ -353,68 +289,26 @@ internal fun PolicyGroupEditorScreen(
         }
     }
 
-    if (draft != null && document != null) picker?.let { kind ->
-        val members = kind == PolicyPicker.Members
+    if (draft != null && document != null && picker != null) {
+        val details = document.providerDetails
         PolicyChoicesDialog(
-            kind = kind,
-            selected = if (members) draft.outbounds else draft.providers,
-            choices = if (members) {
-                document.memberTags.filter { it != (tag ?: draft.tag.trim()) }
-            } else document.providerChoices,
-            detail = if (members) {
-                { null }
-            } else {
-                val details = document.providerDetails
-                { provider ->
-                    details[provider]?.let { info ->
-                        val base = providerNodeCountFormat.format(info.nodeCount)
-                        if (info.failed) "$base · $providerFailedLabel" else base
-                    }
+            kind = PolicyPicker.Providers,
+            selected = draft.providers,
+            choices = document.providerChoices,
+            detail = { provider ->
+                details[provider]?.let { info ->
+                    val base = providerNodeCountFormat.format(info.nodeCount)
+                    if (info.failed) "$base · $providerFailedLabel" else base
                 }
             },
             onDismiss = { picker = null },
             onApply = { next ->
-                if (members) change { current ->
-                    current.copy(
-                        outbounds = next,
-                        defaultMember = current.defaultMember.takeUnless { it in current.outbounds && it !in next }.orEmpty(),
-                    )
-                } else change { it.copy(providers = next) }
+                change { it.copy(providers = next) }
                 picker = null
             },
         )
     }
 
-    pendingRegion?.let { preset ->
-        OverlayDialog(
-            show = true,
-            title = stringResource(R.string.policy_region_confirm_title),
-            onDismissRequest = { pendingRegion = null },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    stringResource(R.string.policy_region_confirm_body, draft?.outbounds?.size ?: 0),
-                    color = colorScheme.onSurfaceVariantSummary,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AppDialogButton(
-                        stringResource(R.string.common_cancel),
-                        modifier = Modifier.weight(1f),
-                        onClick = { pendingRegion = null },
-                    )
-                    AppDialogButton(
-                        stringResource(R.string.common_done),
-                        modifier = Modifier.weight(1f),
-                        role = DialogActionRole.Primary,
-                        onClick = {
-                            pendingRegion = null
-                            viewModel.toggleRegion(preset)
-                        },
-                    )
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -467,7 +361,7 @@ private fun PolicyChoicesDialog(
                 LazyColumn(Modifier.heightIn(max = 360.dp).weight(1f, fill = false), overscrollEffect = null) {
                     items(entries, key = { it }) { choice ->
                         CheckboxPreference(
-                            title = if (kind == PolicyPicker.Members) policyMemberLabel(choice) else choice,
+                            title = choice,
                             summary = detail(choice),
                             checked = choice in checked,
                             insideMargin = PaddingValues(vertical = 12.dp),
@@ -486,21 +380,6 @@ private fun PolicyChoicesDialog(
                 )
             }
         }
-    }
-}
-
-/** 类型下拉的显示文案；构建号与内核字段名仍用原始 type。 */
-private fun policyTypeLabels(
-    types: List<String>,
-    selector: String,
-    urltest: String,
-    loadbalance: String,
-): List<String> = types.map {
-    when (it) {
-        "selector" -> selector
-        "urltest" -> urltest
-        "loadbalance" -> loadbalance
-        else -> it
     }
 }
 

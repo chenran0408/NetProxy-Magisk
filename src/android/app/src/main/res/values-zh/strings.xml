@@ -7,6 +7,10 @@
     <string name="policy_add_group">添加策略组</string>
     <string name="policy_manage_groups">管理策略组</string>
     <string name="policy_edit_current_group">编辑当前组</string>
+    <string name="policy_auto_turn_on">包含自动选路</string>
+    <string name="policy_auto_turn_off">取消自动选路</string>
+    <string name="policy_auto_enabled">已包含自动选路，连接会短暂中断</string>
+    <string name="policy_auto_disabled">已取消自动选路，连接会短暂中断</string>
     <string name="policy_delete_current_group">删除当前组</string>
     <string name="policy_delete_group_summary">删除「%1$s」？节点和订阅会保留。如果其他配置仍引用此组，请先移除引用。</string>
     <string name="policy_edit_group">编辑策略组</string>
@@ -709,7 +713,7 @@
     <string name="policy_type_urltest">自动测速</string>
     <string name="policy_type_loadbalance">负载均衡</string>
     <string name="policy_member_proxy">全局代理</string>
-    <string name="policy_member_auto">自动选择</string>
+    <string name="policy_member_auto">自动</string>
     <string name="policy_member_direct">直连</string>
     <string name="policy_member_block">拦截</string>
     <string name="policy_group_node_hint">固定节点：保存后在代理页选中该节点。</string>

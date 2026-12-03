@@ -13,6 +13,15 @@ import kotlinx.serialization.json.jsonObject
 
 internal val editablePolicyTypes = setOf("selector", "urltest", "loadbalance")
 internal const val AUTO_POLICY_TAG = "Auto"
+internal const val PROXY_POLICY_TAG = "Proxy"
+
+/** 自建组的内层自动组统一叫「组名 Auto」；它只作为成员存在，不出现在页签里。 */
+internal const val AUTO_TAG_SUFFIX = " Auto"
+
+/** 自建组的内层自动组测速间隔。组多时测速量会叠加，比全局 Auto 放得长。 */
+internal const val GROUP_AUTO_INTERVAL = "10m"
+
+internal fun autoTagOf(tag: String): String = tag + AUTO_TAG_SUFFIX
 
 internal data class PolicyGroupDraft(
     val tag: String = "",
@@ -26,6 +35,8 @@ internal data class PolicyGroupDraft(
     val testUrl: String = "",
     val testInterval: String = "",
     val addAuto: Boolean = false,
+    /** 自建组是否带内层自动组；Proxy 恒为真，由它引用的全局 Auto 承担。 */
+    val autoEnabled: Boolean = true,
 ) {
     val hasMembers: Boolean get() = outbounds.isNotEmpty() || providers.isNotEmpty() || useAll || addAuto
 
@@ -63,23 +74,64 @@ internal data class PolicyGroupDocument(
         outbounds.indexOfFirst { it.text("tag") == tag }.also { require(it >= 0) }
     }
     private val original = index?.let(outbounds::get)
-    val initial = original?.let(PolicyGroupDraft::from) ?: PolicyGroupDraft()
+
+    /** 内层自动组：名称为「组名 Auto」，类型必须是 urltest。 */
+    private val inner = originalTag?.let { tag ->
+        outbounds.firstOrNull { it.text("tag") == autoTagOf(tag) && it.text("type") == "urltest" }
+    }
+
+    val initial = original?.let(PolicyGroupDraft::from)?.let { draft ->
+        if (originalTag == PROXY_POLICY_TAG) {
+            draft.copy(autoEnabled = draft.addAuto)
+        } else {
+            // 旧的地区组本身是 urltest，编辑时按「含自动」处理，保存后转成两层。
+            draft.copy(autoEnabled = inner != null || draft.type == "urltest")
+        }
+    } ?: PolicyGroupDraft(useAll = true)
+
     val typeChoices = when (initial.type) {
         "selector", "urltest" -> listOf("selector", "urltest")
         "loadbalance" -> listOf("selector", "urltest", "loadbalance")
         else -> emptyList()
     }
-    val canAddAuto: Boolean get() = originalTag == "Proxy" && initial.type == "selector" &&
+    val canAddAuto: Boolean get() = originalTag == PROXY_POLICY_TAG && initial.type == "selector" &&
         (initial.outbounds.isNotEmpty() || initial.defaultMember.isNotBlank()) &&
         AUTO_POLICY_TAG !in memberTags && AUTO_POLICY_TAG !in initial.outbounds &&
         outbounds.any { it.text("tag") == "block" && it.text("type") == "block" }
 
     fun updated(draft: PolicyGroupDraft): String {
         val tag = originalTag ?: draft.tag.trim()
-        require(tag.isNotBlank() && draft.hasMembers && tag !in draft.outbounds)
-        require(draft.type in typeChoices)
+        require(tag.isNotBlank() && tag !in draft.outbounds)
         require(originalTag == null || draft.tag == originalTag)
-        require(index != null || tag !in memberTags)
+        require(index != null || (tag !in memberTags && autoTagOf(tag) !in memberTags))
+        return when (originalTag) {
+            PROXY_POLICY_TAG -> updatedProxy(draft, tag)
+            AUTO_POLICY_TAG -> updatedGlobalAuto(draft, tag)
+            else -> updatedGroup(draft, tag)
+        }
+    }
+
+    /** 全局 `Auto` 保持 urltest 形态，只接受订阅范围与测速参数的调整。 */
+    private fun updatedGlobalAuto(draft: PolicyGroupDraft, tag: String): String {
+        val fields = original.orEmpty().toMutableMap()
+        fields["tag"] = JsonPrimitive(tag)
+        fields["type"] = JsonPrimitive("urltest")
+        putSources(fields, draft)
+        updateText(fields, "interval", draft.testInterval, initial.testInterval)
+        updateText(fields, "url", draft.testUrl, initial.testUrl)
+        fields.remove("default")
+        val updated = outbounds.toMutableList()
+        if (index == null) updated.add(JsonObject(fields)) else updated[index] = JsonObject(fields)
+        return JsonObject(mapOf("outbounds" to JsonArray(updated))).toString()
+    }
+
+    /**
+     * `Proxy` 是唯一的总出口：保持 selector，成员指向外部的全局 `Auto`，
+     * 订阅范围由「选中的订阅」控制，不在这里生成内层组。
+     */
+    private fun updatedProxy(draft: PolicyGroupDraft, tag: String): String {
+        require(draft.hasMembers)
+        require(draft.type in typeChoices)
         require(!draft.addAuto || (draft.type == "selector" && canAddAuto))
         val fields = original.orEmpty().toMutableMap()
         fields["tag"] = JsonPrimitive(tag)
@@ -92,29 +144,14 @@ internal data class PolicyGroupDocument(
                 else -> emptyList()
             }.forEach(fields::remove)
         }
-        fun updateText(key: String, value: String, previous: String) {
-            if (value != previous) {
-                if (value.isBlank()) fields.remove(key) else fields[key] = JsonPrimitive(value)
-            }
-        }
-        fun updateNames(key: String, value: List<String>, previous: List<String>) {
-            if (value != previous) {
-                if (value.isEmpty()) fields.remove(key) else fields[key] = JsonArray(value.map(::JsonPrimitive))
-            }
+        updateText(fields, "default", if (draft.type == "selector") draft.defaultMember else "", initial.defaultMember)
+        if (draft.type == "urltest") {
+            updateText(fields, "url", draft.testUrl, initial.testUrl)
+            updateText(fields, "interval", draft.testInterval, initial.testInterval)
         }
         val members = if (draft.addAuto) (draft.outbounds + AUTO_POLICY_TAG).distinct() else draft.outbounds
-        updateNames("outbounds", members, initial.outbounds)
-        updateNames("providers", draft.providers, initial.providers)
-        if (draft.useAll != initial.useAll) {
-            if (draft.useAll) fields["use_all_providers"] = JsonPrimitive(true) else fields.remove("use_all_providers")
-        }
-        if (draft.type == "selector") updateText("default", draft.defaultMember, initial.defaultMember)
-        if (draft.type == "urltest") {
-            updateText("url", draft.testUrl, initial.testUrl)
-            updateText("interval", draft.testInterval, initial.testInterval)
-        }
-        updateText("include", draft.include, initial.include)
-        updateText("exclude", draft.exclude, initial.exclude)
+        updateNames(fields, "outbounds", members, initial.outbounds)
+        putSources(fields, draft)
         val updated = outbounds.toMutableList()
         if (index == null) updated.add(JsonObject(fields)) else updated[index] = JsonObject(fields)
         if (draft.addAuto) updated.add(JsonObject(mapOf(
@@ -125,6 +162,69 @@ internal data class PolicyGroupDocument(
         )))
         return JsonObject(mapOf("outbounds" to JsonArray(updated))).toString()
     }
+
+    /**
+     * 自建组固定写成两层：外层 selector 供用户手选，内层 urltest 负责自动挑最快。
+     * 两层共用同一份订阅范围与筛选条件，保证「自动里有的节点手动列表里也一定有」。
+     */
+    private fun updatedGroup(draft: PolicyGroupDraft, tag: String): String {
+        val innerTag = autoTagOf(tag)
+        val blockTag = outbounds.firstOrNull { it.text("tag") == "block" && it.text("type") == "block" }
+            ?.text("tag") ?: "block"
+        require(draft.autoEnabled || draft.providers.isNotEmpty() || draft.useAll)
+        val outer = JsonObject(buildMap {
+            put("type", JsonPrimitive("selector"))
+            put("tag", JsonPrimitive(tag))
+            if (draft.autoEnabled) {
+                put("outbounds", JsonArray(listOf(JsonPrimitive(innerTag))))
+                put("default", JsonPrimitive(innerTag))
+            }
+            putSources(this, draft)
+        })
+        val result = outbounds.filterNot { it.text("tag") == tag || it.text("tag") == innerTag }
+            .toMutableList<JsonObject>()
+        result.add(outer)
+        if (draft.autoEnabled) {
+            result.add(JsonObject(buildMap {
+                put("type", JsonPrimitive("urltest"))
+                put("tag", JsonPrimitive(innerTag))
+                put("outbounds", JsonArray(listOf(JsonPrimitive(blockTag))))
+                put("interval", JsonPrimitive(draft.testInterval.ifBlank { GROUP_AUTO_INTERVAL }))
+                if (draft.testUrl.isNotBlank()) put("url", JsonPrimitive(draft.testUrl))
+                putSources(this, draft)
+            }))
+        }
+        return JsonObject(mapOf("outbounds" to JsonArray(result))).toString()
+    }
+}
+
+private fun putSources(fields: MutableMap<String, JsonElement>, draft: PolicyGroupDraft) {
+    fields.remove("providers")
+    fields.remove("use_all_providers")
+    if (draft.useAll) {
+        fields["use_all_providers"] = JsonPrimitive(true)
+    } else if (draft.providers.isNotEmpty()) {
+        fields["providers"] = JsonArray(draft.providers.map(::JsonPrimitive))
+    }
+    fields.remove("include")
+    fields.remove("exclude")
+    if (draft.include.isNotBlank()) fields["include"] = JsonPrimitive(draft.include)
+    if (draft.exclude.isNotBlank()) fields["exclude"] = JsonPrimitive(draft.exclude)
+}
+
+private fun updateText(fields: MutableMap<String, JsonElement>, key: String, value: String, previous: String) {
+    if (value == previous) return
+    if (value.isBlank()) fields.remove(key) else fields[key] = JsonPrimitive(value)
+}
+
+private fun updateNames(
+    fields: MutableMap<String, JsonElement>,
+    key: String,
+    value: List<String>,
+    previous: List<String>,
+) {
+    if (value == previous) return
+    if (value.isEmpty()) fields.remove(key) else fields[key] = JsonArray(value.map(::JsonPrimitive))
 }
 
 internal fun parsePolicySection(content: String, key: String): List<JsonObject> =

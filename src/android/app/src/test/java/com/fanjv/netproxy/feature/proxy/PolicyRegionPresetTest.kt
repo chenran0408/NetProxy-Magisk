@@ -53,9 +53,9 @@ class PolicyRegionPresetTest {
         val draft = PolicyGroupDraft(providers = emptyList())
         val applied = PolicyRegionPreset.HK.applyTo(draft, blockTag = "block")
 
-        assertEquals("香港 Auto", applied.tag)
-        assertEquals("urltest", applied.type)
-        assertEquals(listOf("block"), applied.outbounds)
+        assertEquals("香港", applied.tag)
+        assertEquals("selector", applied.type)
+        assertEquals(emptyList<String>(), applied.outbounds)
         assertEquals("", applied.defaultMember)
         assertTrue(applied.useAll)
         assertEquals(PolicyRegionPreset.HK.include, applied.include)
@@ -74,7 +74,7 @@ class PolicyRegionPresetTest {
             originalTag = "旧名",
         )
         assertEquals("旧名", applied.tag)
-        assertEquals("urltest", applied.type)
+        assertEquals("selector", applied.type)
     }
 
     @Test fun keepsExplicitProviders() {
@@ -134,8 +134,8 @@ class PolicyRegionPresetTest {
             blockTag = "block",
         )
 
-        assertEquals("香港+日本 Auto", applied.tag)
-        assertEquals("urltest", applied.type)
+        assertEquals("香港+日本", applied.tag)
+        assertEquals("selector", applied.type)
         assertEquals(
             listOf(PolicyRegionPreset.HK, PolicyRegionPreset.JP),
             applied.regionPresets,
@@ -157,7 +157,7 @@ class PolicyRegionPresetTest {
     @Test fun removingOneRegionRenamesTheGroup() {
         val both = PolicyGroupDraft().withRegions(listOf(PolicyRegionPreset.HK, PolicyRegionPreset.JP), "block")
         val onlyJapan = both.withRegions(listOf(PolicyRegionPreset.JP), "block")
-        assertEquals("日本 Auto", onlyJapan.tag)
+        assertEquals("日本", onlyJapan.tag)
     }
 
     @Test fun includeStaysCompatibleWithGoRegexp() {

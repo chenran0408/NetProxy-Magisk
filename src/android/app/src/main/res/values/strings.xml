@@ -7,6 +7,10 @@
     <string name="policy_add_group">Add policy group</string>
     <string name="policy_manage_groups">Manage policy groups</string>
     <string name="policy_edit_current_group">Edit current group</string>
+    <string name="policy_auto_turn_on">Include auto selection</string>
+    <string name="policy_auto_turn_off">Remove auto selection</string>
+    <string name="policy_auto_enabled">Auto selection added. The connection will briefly drop</string>
+    <string name="policy_auto_disabled">Auto selection removed. The connection will briefly drop</string>
     <string name="policy_delete_current_group">Delete current group</string>
     <string name="policy_delete_group_summary">Delete “%1$s”? Nodes and subscriptions will be kept. Remove any references to this group first.</string>
     <string name="policy_edit_group">Edit policy group</string>

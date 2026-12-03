@@ -10,6 +10,7 @@ import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDocument
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDraft
 import com.fanjv.netproxy.feature.proxy.data.PolicyRegionPreset
 import com.fanjv.netproxy.feature.proxy.data.PolicyRepository
+import com.fanjv.netproxy.feature.proxy.data.autoTagOf
 import com.fanjv.netproxy.feature.proxy.data.regionPresets
 import com.fanjv.netproxy.feature.proxy.data.withRegions
 import com.fanjv.netproxy.feature.proxy.data.text
@@ -114,7 +115,6 @@ internal class PolicyGroupEditorViewModel(
         draft: PolicyGroupDraft,
     ): PolicyEditorState {
         val restored = state.regionRestore ?: draft.copy(
-            type = if (draft.type == "urltest") "selector" else draft.type,
             include = "",
             exclude = "",
         )
@@ -172,6 +172,7 @@ internal data class PolicyEditorState(
             tag.isNotEmpty() && value.hasMembers && tag !in value.outbounds &&
             value.type in base.typeChoices &&
             (!value.addAuto || (value.type == "selector" && base.canAddAuto)) &&
-            (if (originalTag != null) value.tag == originalTag else tag !in base.memberTags)
+            (if (originalTag != null) value.tag == originalTag
+            else tag !in base.memberTags && autoTagOf(tag) !in base.memberTags)
     }
 }

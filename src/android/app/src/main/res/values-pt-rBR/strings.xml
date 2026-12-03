@@ -7,6 +7,10 @@
     <string name="policy_add_group">Adicionar grupo de políticas</string>
     <string name="policy_manage_groups">Gerenciar grupos de políticas</string>
     <string name="policy_edit_current_group">Editar grupo atual</string>
+    <string name="policy_auto_turn_on">Incluir seleção automática</string>
+    <string name="policy_auto_turn_off">Remover seleção automática</string>
+    <string name="policy_auto_enabled">Seleção automática adicionada. A conexão cairá brevemente</string>
+    <string name="policy_auto_disabled">Seleção automática removida. A conexão cairá brevemente</string>
     <string name="policy_delete_current_group">Excluir grupo atual</string>
     <string name="policy_delete_group_summary">Excluir “%1$s”? Os nós e as assinaturas serão mantidos. Remova antes qualquer referência a este grupo.</string>
     <string name="policy_edit_group">Editar grupo de políticas</string>

@@ -11,6 +11,7 @@ import com.fanjv.netproxy.feature.proxy.data.PolicyGroup
 import com.fanjv.netproxy.feature.proxy.data.PolicyMember
 import com.fanjv.netproxy.feature.proxy.data.PolicyRepository
 import com.fanjv.netproxy.feature.proxy.data.AUTO_POLICY_TAG
+import com.fanjv.netproxy.feature.proxy.data.PROXY_POLICY_TAG
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroupDocument
 import com.fanjv.netproxy.feature.proxy.data.PolicySourceSelection
 import com.fanjv.netproxy.feature.proxy.data.PolicySnapshot
@@ -62,12 +63,11 @@ internal data class PolicyState(
     }
 }
 
-/** 「选中的订阅」弹窗状态；document 为空表示还在读取。 */
-internal data class PolicySourceState(
-    val document: PolicyGroupDocument? = null,
-    val useAll: Boolean = false,
+/** 代理页顶部的订阅切换器：当前全局 Auto 的订阅范围。 */
+internal data class PolicySourceInfo(
+    val choices: List<String> = emptyList(),
+    val useAll: Boolean = true,
     val selected: List<String> = emptyList(),
-    val saving: Boolean = false,
 )
 
 internal data class ManualPolicyTest(
@@ -107,6 +107,7 @@ internal class PolicyViewModel(
             changes?.cancel()
             read?.cancel()
             runtimeRead?.cancel()
+            sourceLoad?.cancel()
             mutable.update { it.copy(runtimeConfirmed = false, refreshing = false, manualTests = emptyMap()) }
             return
         }
@@ -223,6 +224,7 @@ internal class PolicyViewModel(
     }
 
     fun deleteGroup(tag: String, type: String) {
+        if (tag == PROXY_POLICY_TAG) return
         val current = mutable.value
         if (type !in editablePolicyTypes ||
             current.configured?.groups?.none { it.tag == tag && it.type == type } != false
@@ -233,94 +235,72 @@ internal class PolicyViewModel(
         }
     }
 
-    fun createSubscriptionGroups(suffix: String) = updateGroups {
-        val count = repository.createSubscriptionGroups(suffix)
-        if (count == 0) UiText.Resource(R.string.policy_subscription_groups_none)
-        else UiText.Resource(R.string.policy_subscription_groups_created, listOf(count))
-    }
+    private val mutableSourceInfo = MutableStateFlow(PolicySourceInfo())
 
-    private val mutableSources = MutableStateFlow<PolicySourceState?>(null)
+    /** 代理页订阅切换器：只反映全局 `Auto` 的订阅范围。 */
+    val sourceInfo = mutableSourceInfo.asStateFlow()
 
-    /** 「选中的订阅」弹窗；null 表示未打开。 */
-    val sources = mutableSources.asStateFlow()
+    private var sourceLoad: Job? = null
+    private var sourceLoading = false
 
     /**
-     * 打开「选中的订阅」。读取的对象固定是 `Auto`——Proxy 只是指向它，
-     * 真正决定候选池的是 Auto 的 `providers` / `use_all_providers`。
+     * 代理页切到 `Proxy` 时按需读取订阅范围。放在这里而不是每次刷新都读，
+     * 是为了避免与策略快照的读取互相排队，也省掉一次无谓的配置请求。
      */
-    fun openSources() {
-        if (!visible || mutable.value.stale || mutableSources.value != null) return
-        mutableSources.value = PolicySourceState()
-        viewModelScope.launch {
+    fun ensureSourceInfo() {
+        if (sourceLoading || mutableSourceInfo.value.choices.isNotEmpty()) return
+        sourceLoading = true
+        sourceLoad = viewModelScope.launch {
             try {
                 val document = repository.openEditor(AUTO_POLICY_TAG)
-                val selection = PolicySourceSelection.of(document.initial)
                 ensureActive()
-                mutableSources.value = PolicySourceState(
-                    document = document,
+                val selection = PolicySourceSelection.of(document.initial)
+                mutableSourceInfo.value = PolicySourceInfo(
+                    choices = document.providerChoices,
                     useAll = selection.useAll,
                     selected = selection.providers,
                 )
             } catch (error: CancellationException) {
                 throw error
-            } catch (error: Exception) {
-                ensureActive()
-                mutableSources.value = null
-                postNotice(error.toUiText(), isError = true)
+            } catch (_: Exception) {
+                // 读不到订阅列表时不打断代理页，切换器保留上一次的值。
+            } finally {
+                sourceLoading = false
             }
         }
-    }
-
-    fun toggleSource(tag: String) {
-        mutableSources.update { current ->
-            current?.let {
-                val selected = if (tag in it.selected) it.selected - tag else it.selected + tag
-                it.copy(selected = selected)
-            }
-        }
-    }
-
-    fun setAllSources(value: Boolean) {
-        mutableSources.update { it?.copy(useAll = value) }
-    }
-
-    fun closeSources() {
-        mutableSources.value = null
     }
 
     /**
-     * 保存订阅选择。这是改成员集合，会触发一次内核重载，UI 需要提前告知用户。
-     * 失败时保留勾选状态，并尽量刷新文档 revision，便于直接重试。
+     * 切换参与测速的订阅。`null` 表示全部订阅。
+     * 这会改写 `Auto` 的 `providers` 并触发一次重载，调用方需要提示连接会短暂中断。
      */
-    fun saveSources() {
-        val current = mutableSources.value ?: return
-        val document = current.document ?: return
-        if (current.saving) return
-        val selection = PolicySourceSelection(current.useAll, current.selected)
-        if (!selection.isValid) {
-            postNotice(UiText.Resource(R.string.policy_sources_required), isError = true)
-            return
+    fun switchSource(provider: String?) {
+        val current = mutableSourceInfo.value
+        val target = if (provider == null) {
+            PolicySourceSelection(true, emptyList())
+        } else {
+            PolicySourceSelection(false, listOf(provider))
         }
-        if (selection == PolicySourceSelection.of(document.initial)) {
-            mutableSources.value = null
-            return
+        if (current.useAll == target.useAll && current.selected.sorted() == target.providers.sorted()) return
+        updateGroups {
+            val document = repository.openEditor(AUTO_POLICY_TAG)
+            if (target == PolicySourceSelection.of(document.initial)) return@updateGroups UiText.Empty
+            repository.saveGroup(document, target.applyTo(document.initial))
+            mutableSourceInfo.value = current.copy(useAll = target.useAll, selected = target.providers)
+            UiText.Empty
         }
-        mutableSources.value = current.copy(saving = true)
-        viewModelScope.launch {
-            try {
-                repository.saveGroup(document, selection.applyTo(document.initial))
-                ensureActive()
-                mutableSources.value = null
-                postNotice(UiText.Resource(R.string.policy_sources_saved))
-                refresh()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                ensureActive()
-                val reloaded = runCatching { repository.openEditor(AUTO_POLICY_TAG) }.getOrNull()
-                mutableSources.value = current.copy(document = reloaded ?: document, saving = false)
-                postNotice(error.toUiText(), isError = true)
-            }
+    }
+
+    /**
+     * 切换当前组是否带内层自动组。自建组才会生成内层，`Proxy` 由全局 `Auto` 承担。
+     */
+    fun toggleAuto(tag: String) {
+        if (tag == PROXY_POLICY_TAG || tag == AUTO_POLICY_TAG) return
+        updateGroups {
+            val document = repository.openEditor(tag)
+            val auto = document.initial.autoEnabled
+            repository.saveGroup(document, document.initial.copy(autoEnabled = !auto))
+            UiText.Resource(if (auto) R.string.policy_auto_disabled else R.string.policy_auto_enabled)
         }
     }
 

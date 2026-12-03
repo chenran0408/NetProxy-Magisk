@@ -1,6 +1,11 @@
 package com.fanjv.netproxy.feature.proxy.presentation
 
 import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +68,9 @@ import com.fanjv.netproxy.core.ui.component.rememberAppSnackbarHostState
 import com.fanjv.netproxy.core.ui.component.rememberBlurBackdrop
 import com.fanjv.netproxy.core.ui.resolve
 import com.fanjv.netproxy.feature.catalog.presentation.nodes.list.components.NodeCard
+import com.fanjv.netproxy.feature.proxy.data.AUTO_POLICY_TAG
+import com.fanjv.netproxy.feature.proxy.data.PROXY_POLICY_TAG
+import com.fanjv.netproxy.feature.proxy.data.autoTagOf
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroup
 import com.fanjv.netproxy.feature.proxy.data.PolicyMember
 import com.fanjv.netproxy.feature.proxy.data.editablePolicyTypes
@@ -95,7 +104,7 @@ internal fun PolicyScreen(
     viewModel: PolicyViewModel,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val sources by viewModel.sources.collectAsStateWithLifecycle()
+    val sourceInfo by viewModel.sourceInfo.collectAsStateWithLifecycle()
     val navigator = LocalNavigator.current
     val snackbar = rememberAppSnackbarHostState()
     val scroll = MiuixScrollBehavior()
@@ -119,7 +128,13 @@ internal fun PolicyScreen(
     var showDisplay by rememberSaveable { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<PolicyGroup?>(null) }
 
-    val groups = state.snapshot?.groups.orEmpty()
+    val allGroups = state.snapshot?.groups.orEmpty()
+    // 被其它组引用的自动测速组只作为成员存在（全局 Auto 与每个组的「xx Auto」），不单列页签。
+    val groups = allGroups.filterNot { group ->
+        group.type == "urltest" && allGroups.any { other ->
+            other.tag != group.tag && other.items.any { it.tag == group.tag }
+        }
+    }
     val selectedIndex = groups.indexOfFirst { it.tag == selectedTag }.coerceAtLeast(0)
     val current = groups.getOrNull(selectedIndex)
     val openTags = expanded ?: listOfNotNull(current?.tag)
@@ -127,7 +142,12 @@ internal fun PolicyScreen(
     val shown = if (tabbed) listOfNotNull(current) else groups
     val canTest = state.live && !state.operating
     val canManageCurrent = !state.stale && !state.operating && current?.type in editablePolicyTypes
-    val subscriptionSuffix = stringResource(R.string.policy_subscription_group_suffix)
+    val currentHasAuto = current != null && allGroups.any { it.tag == autoTagOf(current.tag) }
+    val canToggleAuto = canManageCurrent && current?.tag != PROXY_POLICY_TAG && current?.tag != AUTO_POLICY_TAG
+
+    LaunchedEffect(current?.tag) {
+        if (current?.tag == PROXY_POLICY_TAG) viewModel.ensureSourceInfo()
+    }
 
     SnackbarNoticeEffect(state.noticeId, state.notice.resolve(), state.noticeIsError, snackbar, viewModel::clearNotice)
 
@@ -143,12 +163,6 @@ internal fun PolicyScreen(
                                     onClick = { showDisplay = true },
                                 ),
                                 DropdownItem(
-                                    text = stringResource(R.string.policy_sources_title),
-                                    enabled = !state.stale && !state.operating &&
-                                        groups.any { it.tag == "Auto" },
-                                    onClick = viewModel::openSources,
-                                ),
-                                DropdownItem(
                                     text = stringResource(R.string.policy_manage_groups),
                                     children = listOf(
                                         DropdownItem(
@@ -157,14 +171,17 @@ internal fun PolicyScreen(
                                             onClick = { navigator.push(Route.PolicyGroupEdit()) },
                                         ),
                                         DropdownItem(
-                                            text = stringResource(R.string.policy_create_subscription_groups),
-                                            enabled = !state.stale && !state.operating,
-                                            onClick = { viewModel.createSubscriptionGroups(subscriptionSuffix) },
-                                        ),
-                                        DropdownItem(
                                             text = stringResource(R.string.policy_edit_current_group),
                                             enabled = canManageCurrent,
                                             onClick = { current?.let { navigator.push(Route.PolicyGroupEdit(it.tag)) } },
+                                        ),
+                                        DropdownItem(
+                                            text = stringResource(
+                                                if (currentHasAuto) R.string.policy_auto_turn_off
+                                                else R.string.policy_auto_turn_on
+                                            ),
+                                            enabled = canToggleAuto,
+                                            onClick = { current?.let { viewModel.toggleAuto(it.tag) } },
                                         ),
                                         DropdownItem(
                                             text = stringResource(R.string.policy_delete_current_group),
@@ -194,6 +211,17 @@ internal fun PolicyScreen(
                                 backdrop = backdrop,
                                 modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp)
                                     .deferredTopPadding { 12.dp * (1f - scroll.state.collapsedFraction) },
+                            )
+                        }
+                        if (tabbed && current?.tag == PROXY_POLICY_TAG && sourceInfo.choices.size > 1) {
+                            SourceChips(
+                                choices = sourceInfo.choices,
+                                useAll = sourceInfo.useAll,
+                                selected = sourceInfo.selected,
+                                enabled = !state.operating && !state.stale,
+                                onSelect = viewModel::switchSource,
+                                modifier = Modifier.padding(bottom = 6.dp)
+                                    .deferredTopPadding { 8.dp * (1f - scroll.state.collapsedFraction) },
                             )
                         }
                     },
@@ -248,10 +276,22 @@ internal fun PolicyScreen(
                         }
                     }
                     shown.forEach { group ->
+                        val members = group.displayMembers(sort, state.live).let { list ->
+                            // 顶部切换了某个订阅时，Proxy 只展示该订阅的节点，内置出口照常保留。
+                            if (group.tag == PROXY_POLICY_TAG && !sourceInfo.useAll && sourceInfo.selected.size == 1) {
+                                val prefix = sourceInfo.selected.single() + "/"
+                                list.filter {
+                                    it.tag == AUTO_POLICY_TAG || it.tag == "direct" || it.tag == "block" ||
+                                        it.tag.startsWith(prefix)
+                                }
+                            } else {
+                                list
+                            }
+                        }
                         val open = tabbed || group.tag in openTags
                         if (!tabbed) {
                             item(key = "group:${group.tag}", span = { GridItemSpan(maxLineSpan) }) {
-                                PolicyGroupHeader(group.tag, group.items.size, open) {
+                                PolicyGroupHeader(group.tag, members.size, open) {
                                     selectedTag = group.tag
                                     expanded = if (open) openTags - group.tag else openTags + group.tag
                                 }
@@ -263,7 +303,7 @@ internal fun PolicyScreen(
                                     SmallTitle(stringResource(R.string.policy_providers_unavailable, group.unavailableProviders.joinToString()))
                                 }
                             }
-                            if (group.items.isEmpty()) {
+                            if (members.isEmpty()) {
                                 item(key = "empty:${group.tag}", span = { GridItemSpan(maxLineSpan) }) {
                                     EmptyCatalog(
                                         text = stringResource(R.string.node_group_empty),
@@ -272,11 +312,11 @@ internal fun PolicyScreen(
                                     )
                                 }
                             }
-                            items(group.displayMembers(sort, state.live), key = { member ->
+                            items(members, key = { member ->
                                 "member:${group.tag.length}:${group.tag}${member.tag}"
                             }) { member ->
                                 NodeCard(
-                                    title = member.displayName,
+                                    title = member.label(),
                                     protocol = member.type.uppercase(),
                                     latency = member.delay.takeIf { state.live && it > 0 }?.toString(),
                                     selected = state.selectedMember(group) == member.tag,
@@ -292,16 +332,6 @@ internal fun PolicyScreen(
         }
     }
 
-    }
-
-    sources?.let { current ->
-        PolicySourceDialog(
-            state = current,
-            onToggleAll = viewModel::setAllSources,
-            onToggleProvider = viewModel::toggleSource,
-            onDismiss = viewModel::closeSources,
-            onApply = viewModel::saveSources,
-        )
     }
 
     val target = deleteTarget
@@ -410,12 +440,59 @@ private fun PolicyGroupHeader(name: String, count: Int, expanded: Boolean, onCli
     }
 }
 
+@Composable
+private fun SourceChips(
+    choices: List<String>,
+    useAll: Boolean,
+    selected: List<String>,
+    enabled: Boolean,
+    onSelect: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(count = choices.size + 1) { index ->
+            val provider = if (index == 0) null else choices[index - 1]
+            val active = if (provider == null) useAll else !useAll && selected == listOf(provider)
+            Text(
+                text = provider ?: stringResource(R.string.policy_sources_all),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (active) colorScheme.primaryContainer else colorScheme.surfaceContainer)
+                    .clickable(enabled = enabled) { if (!active) onSelect(provider) }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                color = if (active) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                style = MiuixTheme.textStyles.footnote1,
+            )
+        }
+    }
+}
+
 internal val PolicyMember.displayName: String
     get() = name.ifEmpty { tag }
 
-internal fun PolicyGroup.displayMembers(sort: Int, live: Boolean): List<PolicyMember> = when (sort) {
-    1 -> items.sortedBy { it.displayName.lowercase() }
-    2 -> items.sortedWith(compareBy<PolicyMember> { it.type }.thenBy { it.displayName.lowercase() })
-    3 -> if (live) items.sortedBy { it.delay.takeIf { delay -> delay > 0 } ?: Int.MAX_VALUE } else items
-    else -> items
+/** 全局 `Auto` 与各组内层「xx Auto」都是自动选路入口，列表里统一显示为「自动」。 */
+internal val PolicyMember.isAutoMember: Boolean
+    get() = tag == AUTO_POLICY_TAG || (!tag.contains('/') && tag.endsWith(" Auto"))
+
+@Composable
+internal fun PolicyMember.label(): String = when {
+    isAutoMember -> stringResource(R.string.policy_member_auto)
+    tag == "direct" -> stringResource(R.string.policy_member_direct)
+    tag == "block" -> stringResource(R.string.policy_member_block)
+    else -> displayName
+}
+
+internal fun PolicyGroup.displayMembers(sort: Int, live: Boolean): List<PolicyMember> {
+    val ordered = when (sort) {
+        1 -> items.sortedBy { it.displayName.lowercase() }
+        2 -> items.sortedWith(compareBy<PolicyMember> { it.type }.thenBy { it.displayName.lowercase() })
+        3 -> if (live) items.sortedBy { it.delay.takeIf { delay -> delay > 0 } ?: Int.MAX_VALUE } else items
+        else -> items
+    }
+    // 「自动」始终置顶，其余保持所选排序。
+    return ordered.sortedBy { if (it.isAutoMember) 0 else 1 }
 }

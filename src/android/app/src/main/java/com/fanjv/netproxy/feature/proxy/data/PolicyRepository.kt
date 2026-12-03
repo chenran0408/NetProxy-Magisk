@@ -101,40 +101,13 @@ internal class PolicyRepository(
         config.apply("singbox/outbounds", document.updated(draft), document.revision)
     }
 
-    suspend fun createSubscriptionGroups(suffix: String): Int {
-        val resources = catalogGroups()
-        val providers = resources.filter { it.type == "subscription" && it.nodeCount > 0 }
-            .map { it.runtimeTag }.filter(String::isNotBlank).distinct()
-        if (providers.isEmpty()) return 0
-
-        val document = groupDocument(null, resources)
-        val dedicatedProviders = document.outbounds.map(PolicyGroupDraft::from).mapNotNull {
-            if (it.type == "selector" && !it.useAll && it.outbounds.isEmpty()) it.providers.singleOrNull() else null
-        }.toSet()
-        val providerTags = (document.providerChoices + resources.map { it.runtimeTag }).filter(String::isNotBlank).toSet()
-        val reserved = (document.memberTags + providerTags + "Compatible").toMutableSet()
-        val additions = providers.filterNot(dedicatedProviders::contains).map { provider ->
-            val base = "$provider ($suffix)"
-            var tag = base
-            var number = 2
-            while (tag in reserved) tag = "$base (${number++})"
-            reserved.add(tag)
-            buildJsonObject {
-                put("type", "selector")
-                put("tag", tag)
-                put("providers", JsonArray(listOf(JsonPrimitive(provider))))
-            }
-        }
-        if (additions.isNotEmpty()) writeOutbounds(document.outbounds + additions, document.revision)
-        return additions.size
-    }
-
     suspend fun deleteGroup(tag: String, type: String) {
         val snapshot = config.readSnapshot("singbox/outbounds")
         val outbounds = parsePolicySection(snapshot.content, "outbounds")
         val group = outbounds.singleOrNull { it.text("tag") == tag } ?: return
         require(group.text("type") == type && type in editablePolicyTypes)
-        writeOutbounds(outbounds.filterNot { it === group }, snapshot.revision)
+        val inner = autoTagOf(tag)
+        writeOutbounds(outbounds.filterNot { it.text("tag") == tag || it.text("tag") == inner }, snapshot.revision)
     }
 
     private suspend fun writeOutbounds(outbounds: List<JsonObject>, revision: String) {

@@ -7,6 +7,10 @@
     <string name="policy_add_group">Добавить группу</string>
     <string name="policy_manage_groups">Управление группами</string>
     <string name="policy_edit_current_group">Изменить текущую группу</string>
+    <string name="policy_auto_turn_on">Добавить авто-выбор</string>
+    <string name="policy_auto_turn_off">Убрать авто-выбор</string>
+    <string name="policy_auto_enabled">Авто-выбор добавлен. Соединение кратко прервётся</string>
+    <string name="policy_auto_disabled">Авто-выбор убран. Соединение кратко прервётся</string>
     <string name="policy_delete_current_group">Удалить текущую группу</string>
     <string name="policy_delete_group_summary">Удалить «%1$s»? Узлы и подписки сохранятся. Сначала удалите ссылки на эту группу.</string>
     <string name="policy_edit_group">Изменить группу</string>
