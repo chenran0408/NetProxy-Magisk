@@ -178,7 +178,12 @@ internal fun PolicyScreen(
                                         ),
                                         DropdownItem(
                                             text = stringResource(R.string.policy_delete_current_group),
-                                            enabled = canManageCurrent,
+                                            // Proxy 是总出口，删了路由规则就全悬空：直接置灰并说明原因，
+                                            // 不能让用户点完确认框才发现没反应。
+                                            enabled = canManageCurrent && current?.tag != PROXY_POLICY_TAG,
+                                            summary = if (current?.tag == PROXY_POLICY_TAG) {
+                                                stringResource(R.string.policy_delete_proxy_forbidden)
+                                            } else null,
                                             onClick = { deleteTarget = current },
                                         ),
                                     ),

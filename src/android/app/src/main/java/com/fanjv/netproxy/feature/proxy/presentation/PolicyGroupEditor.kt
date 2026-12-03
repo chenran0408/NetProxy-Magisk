@@ -153,7 +153,16 @@ internal fun PolicyGroupEditorScreen(
                 }
                 if (error.isNotBlank()) {
                     item("error") {
-                        Text(error, Modifier.padding(horizontal = 14.dp, vertical = 12.dp), color = colorScheme.error)
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            Text(error, color = colorScheme.error)
+                            if (state?.conflict == true) {
+                                AppDialogButton(
+                                    text = stringResource(R.string.policy_group_reload),
+                                    onClick = viewModel::reload,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                )
+                            }
+                        }
                     }
                 }
                 if (draft == null || document == null) return@LazyColumn

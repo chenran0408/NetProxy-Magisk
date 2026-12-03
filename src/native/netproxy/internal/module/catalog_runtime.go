@@ -227,31 +227,36 @@ func validateResourceCandidate(options Options, id string, document provider.Doc
 			return err
 		}
 		if !other {
-			return providerInUse(metadata.Name)
+			return providerWithoutMembers(outbounds)
 		}
 	}
-	return validateProviderReferences(config, outbounds, metadata.Name, members)
+	return validateProviderReferences(config, metadata.Name, members)
+}
+
+// providerWithoutMembers 只在“删掉它之后策略组确实没有任何成员”时返回：
+// 这类组无法靠清理引用修好，必须由用户先补订阅或删除该组。
+func providerWithoutMembers(outbounds []policyReferences) error {
+	var names []string
+	for _, group := range outbounds {
+		if group.needsAnyProvider() {
+			names = append(names, group.Tag)
+		}
+	}
+	message := "这是最后一个可用订阅，删除后策略组 「" + strings.Join(names, "」「") + "」 将没有任何节点，请先添加其它订阅或删除该组"
+	return &service.Error{Code: "catalog.provider_in_use", Message: message}
 }
 
 func providerInUse(tag string) error {
-	return &service.Error{Code: "catalog.provider_in_use", Message: "原生配置仍引用 " + tag + " 或其中的节点，请先修改引用"}
+	return &service.Error{Code: "catalog.provider_in_use", Message: "原生路由、DNS 或其它出站仍引用 " + tag + " 或其中的节点，请先修改引用"}
 }
 
-func validateProviderReferences(config map[string]jsontext.Value, outbounds []policyReferences, tag string, members map[string]bool) error {
+// validateProviderReferences 只拦截原生配置里的直接引用（路由、DNS、拨号器）。
+// 策略组里的订阅范围、节点成员与默认项由 reconcilePolicyGroups 自动清理，不再阻塞删除。
+func validateProviderReferences(config map[string]jsontext.Value, tag string, members map[string]bool) error {
 	blocked := providerInUse(tag)
 	missing := func(value string) bool {
 		member, ok := strings.CutPrefix(value, tag+"/")
 		return ok && !members[member]
-	}
-	for _, group := range outbounds {
-		// A still-referenced Provider can change its members; core warns and
-		// falls back when the configured default vanishes from that Provider.
-		canFallback := len(members) > 0 && (group.UseAll || slices.Contains(group.Providers, tag))
-		if group.isGroup() && (!group.UseAll && len(members) == 0 && slices.Contains(group.Providers, tag) ||
-			slices.ContainsFunc(group.Outbounds, missing) ||
-			group.Type == "selector" && missing(group.Default) && !canFallback) {
-			return blocked
-		}
 	}
 	// Native routes, DNS and dialers may refer to a qualified member directly.
 	var check func(any) bool
@@ -326,10 +331,17 @@ func (c *resourceChange) begin() error {
 }
 
 func (c *resourceChange) finish(ctx context.Context, component string, result catalog.MutationResult, mutationErr error) (catalog.MutationResult, error) {
-	if c.transaction == nil {
-		return result, mutationErr
-	}
 	err := mutationErr
+	if err == nil {
+		// 变更已落盘：顺手清掉策略组里指向被删 Provider / 节点的引用，
+		// 让用户一次操作就能完成，而不是先手动解绑再回来重试。
+		if _, cleanupErr := reconcilePolicyConfig(ctx, c.options, c.snapshotPolicyConfig); cleanupErr != nil {
+			err = cleanupErr
+		}
+	}
+	if c.transaction == nil {
+		return result, err
+	}
 	if err == nil {
 		err = applyCatalogReload(ctx, c.options, c.transaction)
 	} else {

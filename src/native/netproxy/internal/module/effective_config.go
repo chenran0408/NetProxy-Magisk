@@ -19,6 +19,10 @@ func writeEffectiveConfig(ctx context.Context, singBoxDir, destination string, i
 	if err != nil {
 		return err
 	}
+	// 运行时副本同样清掉悬空引用：任何遗留的失效默认项都会让内核拒绝启动。
+	if _, err := reconcilePolicyGroups(document, runtimePolicyScope(providers)); err != nil {
+		return err
+	}
 	if err := validateConfiguredCatalogProviders(document, providers); err != nil {
 		return err
 	}

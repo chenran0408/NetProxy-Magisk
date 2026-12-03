@@ -13,6 +13,8 @@
     <string name="policy_auto_disabled">Авто-выбор убран. Соединение кратко прервётся</string>
     <string name="policy_delete_current_group">Удалить текущую группу</string>
     <string name="policy_delete_group_summary">Удалить «%1$s»? Узлы и подписки сохранятся. Сначала удалите ссылки на эту группу.</string>
+    <string name="policy_delete_proxy_forbidden">«Proxy» — основной выход, удалить его нельзя. Чтобы сменить маршрут, выберите узел в списке.</string>
+    <string name="policy_group_reload">Перезагрузить</string>
     <string name="policy_edit_group">Изменить группу</string>
     <string name="policy_group_name">Название группы</string>
     <string name="policy_group_type">Тип группы</string>

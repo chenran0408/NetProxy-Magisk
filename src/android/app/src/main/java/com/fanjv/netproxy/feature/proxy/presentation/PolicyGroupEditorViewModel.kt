@@ -35,6 +35,13 @@ internal class PolicyGroupEditorViewModel(
 
     fun openEditor(tag: String?) {
         if (editState.value?.let { it.loading || it.document != null || it.saved } == true) return
+        load(tag)
+    }
+
+    /** 配置在编辑期间被其它操作改写：放弃当前草稿，按最新配置重新读取。 */
+    fun reload() = load(editState.value?.originalTag)
+
+    private fun load(tag: String?) {
         editState.value = PolicyEditorState(tag)
         viewModelScope.launch {
             try {

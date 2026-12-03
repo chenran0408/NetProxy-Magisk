@@ -415,10 +415,16 @@ func SyncCatalog(ctx context.Context, options Options, groupID string, structure
 		return "", false, err
 	}
 	defer release()
+	// 上游可能删掉或改名了正在手选的节点；不清掉这些悬空的默认项，
+	// 下一次启动内核会以 default outbound not found 直接失败。停服时同样要清。
+	cleaned, err := reconcilePolicyConfig(local, options, nil)
+	if err != nil {
+		return "", true, err
+	}
 	if !service.ProcessRunning(options.SingBoxPath) {
 		return subscription.RuntimeSyncNotRunning, false, nil
 	}
-	if !structureChanged && runtimeHasProvider(local, options, groupID) {
+	if !structureChanged && !cleaned && runtimeHasProvider(local, options, groupID) {
 		return subscription.RuntimeSyncApplied, true, nil
 	}
 	transaction, err := beginConfigApply(options, "")
@@ -651,13 +657,11 @@ func editSubscriptionSettings(ctx context.Context, options Options, edit subscri
 	if err != nil {
 		return subscription.EditResult{}, err
 	}
-	groups, err := readPolicyReferences(config)
-	if err != nil {
-		return subscription.EditResult{}, err
-	}
 	change := resourceChange{options: options, id: edit.GroupID}
+	var previousName string
 	edit.BeforeRename = func(old catalog.Metadata) error {
-		if err := validateProviderReferences(config, groups, old.Name, nil); err != nil {
+		previousName = old.Name
+		if err := validateProviderReferences(config, old.Name, nil); err != nil {
 			return err
 		}
 		if old.NodeCount == 0 {
@@ -666,6 +670,13 @@ func editSubscriptionSettings(ctx context.Context, options Options, edit subscri
 		return change.begin()
 	}
 	result, editErr := subscription.Edit(ctx, edit)
+	if editErr == nil && previousName != "" {
+		if metadata, err := catalog.LoadMetadataLocked(filepath.Join(options.CatalogRoot, edit.GroupID, "meta.json"), edit.GroupID); err == nil && metadata.Name != previousName {
+			// 改名后 tag 变化：把策略组里的订阅范围与手选节点一起改名，
+			// 否则删除订阅的清理逻辑会把它当成“已消失的订阅”清掉。
+			editErr = renamePolicyProvider(options, previousName, metadata.Name, change.snapshotPolicyConfig)
+		}
+	}
 	_, err = change.finish(ctx, "subscription", catalog.MutationResult{}, editErr)
 	if change.transaction != nil {
 		if err != nil && change.transaction.journal.Phase == "rolled_back" {

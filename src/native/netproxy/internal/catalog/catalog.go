@@ -256,6 +256,30 @@ func BuildRuntime(ctx context.Context, root string) (RuntimeResult, error) {
 	return result, nil
 }
 
+// ProviderNodeTags 返回所有非空 Provider 的节点标签，用于清理策略组里的悬空引用。
+// 调用方需持有 Catalog 锁。
+func ProviderNodeTags(root string) (map[string][]string, error) {
+	groups, err := loadGroups(context.Background(), root, false)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string][]string, len(groups))
+	for _, group := range groups {
+		summaries, err := provider.InspectFile(context.Background(), group.ProviderPath)
+		if err != nil {
+			return nil, err
+		}
+		tags := make([]string, 0, len(summaries))
+		for _, summary := range summaries {
+			if summary.Tag != "" {
+				tags = append(tags, summary.Tag)
+			}
+		}
+		result[group.Metadata.Name] = tags
+	}
+	return result, nil
+}
+
 // HasOtherProviderLocked reports whether a nonempty resource besides id exists.
 // Callers hold the Catalog root lock when validating a candidate removal.
 func HasOtherProviderLocked(root, id string) (bool, error) {

@@ -3,6 +3,7 @@ package module
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -21,9 +22,11 @@ func TestCatalogCandidatePreservesExplicitReferences(t *testing.T) {
 	for _, test := range []struct {
 		name, config, code string
 	}{
-		{"explicit provider", `{"outbounds":[{"type":"selector","tag":"Work","providers":["fixture"]}]}`, "catalog.provider_in_use"},
-		{"explicit member", `{"outbounds":[{"type":"urltest","tag":"Test","outbounds":["fixture/NODE"]}]}`, "catalog.provider_in_use"},
-		{"default member", `{"outbounds":[{"type":"selector","tag":"Work","default":"fixture/NODE"}]}`, "catalog.provider_in_use"},
+		// 策略组里的订阅范围、成员与默认项由 reconcilePolicyGroups 自动清理，
+		// 只有原生路由 / DNS / 拨号器的直接引用仍会阻塞删除。
+		{"explicit provider", `{"outbounds":[{"type":"selector","tag":"Work","providers":["fixture"]}]}`, ""},
+		{"explicit member", `{"outbounds":[{"type":"urltest","tag":"Test","outbounds":["fixture/NODE"]}]}`, ""},
+		{"default member", `{"outbounds":[{"type":"selector","tag":"Work","default":"fixture/NODE"}]}`, ""},
 		{"route member", `{"route":{"final":"fixture/NODE"}}`, "catalog.provider_in_use"},
 		{"dialer member", `{"dns":{"servers":[{"type":"tls","detour":"fixture/NODE"}]}}`, "catalog.provider_in_use"},
 		{"use all", `{"outbounds":[{"type":"selector","tag":"Work","providers":["fixture"],"use_all_providers":true,"outbounds":["direct"]}]}`, ""},
@@ -216,7 +219,7 @@ func TestRemovingLastProviderRejectsEmptyNativeGroup(t *testing.T) {
 	}
 }
 
-func TestSubscriptionCandidateCannotRemoveConfiguredMember(t *testing.T) {
+func TestSubscriptionUpdateCleansRemovedMember(t *testing.T) {
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("socks://127.0.0.1:1081#NEW\n"))
 	}))
@@ -240,21 +243,28 @@ func TestSubscriptionCandidateCannotRemoveConfiguredMember(t *testing.T) {
 	before := targetCoreRead(t, path)
 	config := paths.SingBoxConfig(options.SingBoxDir)
 	targetCoreWrite(t, config, []byte(`{"outbounds":[{"type":"selector","tag":"Work","providers":["fixture"],"outbounds":["fixture/OLD"],"default":"fixture/OLD"}]}`))
-	_, err = UpdateSubscription(t.Context(), options, id)
-	var problem *subscription.Error
-	if !errors.As(err, &problem) || problem.Code != "catalog.provider_in_use" {
-		t.Fatalf("subscription candidate was not rejected: %v", err)
+	result, err := UpdateSubscription(t.Context(), options, id)
+	if err != nil || !result.Persisted {
+		t.Fatalf("subscription update should drop the vanished member: %+v: %v", result, err)
 	}
 	metadata, err := catalog.LoadMetadata(t.Context(), filepath.Join(dir, "meta.json"), id)
-	if err != nil || metadata.Revision != old.Revision || !bytes.Equal(targetCoreRead(t, path), before) {
-		t.Fatalf("rejected candidate changed the persisted provider: %v", err)
+	if err != nil || metadata.Revision == old.Revision || bytes.Equal(targetCoreRead(t, path), before) {
+		t.Fatalf("provider was not updated: %v", err)
 	}
-	defaultOnly := []byte(`{"outbounds":[{"type":"selector","tag":"Work","providers":["fixture"],"default":"fixture/OLD"}]}`)
-	targetCoreWrite(t, config, defaultOnly)
-	if result, err := UpdateSubscription(t.Context(), options, id); err != nil || !result.Persisted {
-		t.Fatalf("subscription update should allow the core to fall back: %+v: %v", result, err)
+	var document struct {
+		Outbounds []map[string]any `json:"outbounds"`
 	}
-	if !bytes.Equal(targetCoreRead(t, config), defaultOnly) {
-		t.Fatal("subscription update silently changed the user's default")
+	if err := json.Unmarshal(targetCoreRead(t, config), &document); err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Outbounds) != 1 {
+		t.Fatalf("unexpected outbounds: %s", targetCoreRead(t, config))
+	}
+	group := document.Outbounds[0]
+	if _, ok := group["outbounds"]; ok {
+		t.Fatalf("vanished member was kept: %v", group)
+	}
+	if _, ok := group["default"]; ok {
+		t.Fatalf("dangling default was kept: %v", group)
 	}
 }

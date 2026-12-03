@@ -13,6 +13,8 @@
     <string name="policy_auto_disabled">已取消自动选路，连接会短暂中断</string>
     <string name="policy_delete_current_group">删除当前组</string>
     <string name="policy_delete_group_summary">删除「%1$s」？节点和订阅会保留。如果其他配置仍引用此组，请先移除引用。</string>
+    <string name="policy_delete_proxy_forbidden">「Proxy」是总出口，不能删除。想换线路直接在节点列表里选。</string>
+    <string name="policy_group_reload">重新加载</string>
     <string name="policy_edit_group">编辑策略组</string>
     <string name="policy_group_name">组名</string>
     <string name="policy_group_type">策略组类型</string>

@@ -216,7 +216,11 @@ internal class PolicyViewModel(
     }
 
     fun deleteGroup(tag: String, type: String) {
-        if (tag == PROXY_POLICY_TAG) return
+        // Proxy 是总出口，删掉后路由规则会全部悬空；这里要给提示，不能静默返回。
+        if (tag == PROXY_POLICY_TAG) {
+            postNotice(UiText.Resource(R.string.policy_delete_proxy_forbidden))
+            return
+        }
         val current = mutable.value
         if (type !in editablePolicyTypes ||
             current.configured?.groups?.none { it.tag == tag && it.type == type } != false
