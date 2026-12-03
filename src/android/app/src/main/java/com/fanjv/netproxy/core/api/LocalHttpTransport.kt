@@ -102,6 +102,22 @@ internal class LocalHttpTransport internal constructor(
         query: Map<String, String>,
         mutation: Boolean,
         decode: (Int, InputStream) -> T,
+    ): T = try {
+        send(method, path, body, query, mutation, decode)
+    } catch (error: ModuleApiException) {
+        // 模块重装会换证书，缓存凭据随之失效。证书失败发生在握手阶段，请求没有到达服务端，
+        // 重新交付后重发一次不会产生重复副作用；失败则保留原错误，不掩盖真实原因。
+        if (mutation || error.resultCode != UNAUTHORIZED || !renew()) throw error
+        send(method, path, body, query, mutation, decode)
+    }
+
+    private suspend fun <T> send(
+        method: String,
+        path: String,
+        body: JsonObject?,
+        query: Map<String, String>,
+        mutation: Boolean,
+        decode: (Int, InputStream) -> T,
     ): T {
         val credentials = connect()
         val timeout = when {
@@ -114,6 +130,18 @@ internal class LocalHttpTransport internal constructor(
             .method(method, body?.toString()?.toRequestBody(JSON_MEDIA_TYPE)).build()
         return execute(pinned(credentials.certificate_sha256), request, credentials, timeout) { response ->
             decode(response.code, LimitedInputStream(response.body.byteStream(), RESPONSE_LIMIT))
+        }
+    }
+
+    /** 缓存的凭据已失效时重新交付一次；模块后台不可用则返回 false。 */
+    private suspend fun renew(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            pairing.withLock { provisionConnection(address) }
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -257,7 +285,7 @@ internal class LocalHttpTransport internal constructor(
     private fun transportError(error: Exception, credentials: ModuleConnection?, call: Call): Exception = when {
         error.isIdentityFailure() && !call.isCanceled() && credentials != null -> {
             if (connections.invalidate(credentials)) address = credentials.address
-            ModuleApiException("api.unauthorized", "模块身份验证失败，请重新连接")
+            ModuleApiException(UNAUTHORIZED, "模块身份验证失败，请重新连接")
         }
         error is IOException -> ModuleApiException("api.connection_failed", "无法连接模块后台，操作结果需要重新确认")
         else -> error
@@ -320,6 +348,7 @@ internal class LocalHttpTransport internal constructor(
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val RESPONSE_LIMIT = 8 * 1024 * 1024
+        const val UNAUTHORIZED = "api.unauthorized"
         val EVENT_NAMES = setOf("status", "traffic", "groups", "subscriptions")
         const val DIAGNOSTIC_LIMIT = 64 * 1024 * 1024
     }

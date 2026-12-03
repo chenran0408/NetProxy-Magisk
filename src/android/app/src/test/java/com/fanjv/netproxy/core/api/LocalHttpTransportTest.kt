@@ -304,7 +304,7 @@ class LocalHttpTransportTest {
         }
     }
 
-    @Test fun certificateAndPeerFailuresNeverRetryEvenWhenWrapped() = runBlocking {
+    @Test fun certificateAndPeerFailuresNeverRetryWithinOneAttempt() = runBlocking {
         val failures = listOf(
             SSLPeerUnverifiedException("Hostname mismatch"),
             SSLHandshakeException("Certificate rejected").apply { initCause(CertificateException()) },
@@ -315,12 +315,37 @@ class LocalHttpTransportTest {
             store.write(Json.encodeToString(credentials))
             transport = LocalHttpTransport(store, credentials.address)
             val attempts = AtomicInteger()
+            // 重新交付也失败时保留原错误：不能把「证书不符」说成「连接不上」。
+            provisionUnavailable()
             failBeforeResponse { attempts.incrementAndGet(); failure }
             val error = runCatching { read() }.exceptionOrNull() as ModuleApiException
             assertEquals("api.unauthorized", error.resultCode)
             assertEquals(1, attempts.get())
             assertNull(store.read())
         }
+    }
+
+    @Test fun expiredCertificateIsRedeliveredAndTheReadSucceeds() = runBlocking {
+        // 模拟模块重装：缓存里的指纹对应旧证书，模块后台现在用的是新证书。
+        store.write(Json.encodeToString(credentials.copy(certificate_sha256 = "0".repeat(64))))
+        provisionRestoresCredentials()
+        assertEquals("recovered", read())
+        assertNotNull(store.read())
+        // 证书不符的请求在握手阶段就失败，没有到达服务端；这里只有重新交付与重发两次。
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun certificateFailureOnMutationDoesNotRedeliverOrResend() = runBlocking {
+        store.write(Json.encodeToString(credentials.copy(certificate_sha256 = "0".repeat(64))))
+        provisionRestoresCredentials()
+        val error = runCatching {
+            transport.request("POST", "/service/start", JsonObject(emptyMap()), emptyMap(), true) { _, input ->
+                input.readBytes().toString(Charsets.UTF_8)
+            }
+        }.exceptionOrNull() as ModuleApiException
+        assertEquals("api.unauthorized", error.resultCode)
+        assertNull(store.read())
+        assertEquals(0, server.requestCount)
     }
 
     @Test fun nonIdentityHandshakeAndProtocolFailuresRetainCredentialsWithoutRetry() = runBlocking {
@@ -453,11 +478,12 @@ class LocalHttpTransportTest {
 
     @Test fun acceptsSelfSignedPinnedCertificateButRejectsDifferentIdentity() = runBlocking {
         store.write(Json.encodeToString(credentials.copy(certificate_sha256 = "0".repeat(64))))
-        server.enqueue(MockResponse(body = "must not arrive"))
+        provisionUnavailable()
         val error = runCatching { read() }.exceptionOrNull() as ModuleApiException
         assertEquals("api.unauthorized", error.resultCode)
         assertNull(store.read())
-        assertEquals(0, server.requestCount)
+        // 业务请求未发出，服务端只看到重新交付那一次探测。
+        assertEquals(1, server.requestCount)
     }
 
     @Test fun matchingFingerprintDoesNotBypassHostnameValidation() = runBlocking {
@@ -615,6 +641,26 @@ class LocalHttpTransportTest {
     }
 
     private fun recorded(): RecordedRequest = requireNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+
+    /** 重新交付失败：证书失效后无法换到新凭据。 */
+    private fun provisionUnavailable() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse.Builder().code(503).build()
+        }
+    }
+
+    /** 模拟模块重装后重新交付成功：端点写回当前证书对应的凭据。 */
+    private fun provisionRestoresCredentials() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.target == "/api/v1/auth/provision") {
+                    store.write(Json.encodeToString(credentials))
+                    return MockResponse(body = "{}")
+                }
+                return MockResponse(body = "recovered")
+            }
+        }
+    }
 
     private fun failBeforeResponse(failure: () -> IOException?) {
         // JVM TLS 不产生 Conscrypt 的全部异常类型，在真实传输链中注入相同类型，不给生产构造器增加测试钩子。
