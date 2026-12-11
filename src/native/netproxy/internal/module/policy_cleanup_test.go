@@ -86,7 +86,8 @@ func TestRemoveSubscriptionDetachesGroupScope(t *testing.T) {
 	if work["providers"] != nil || work["use_all_providers"] != true {
 		t.Fatalf("订阅范围没有自动解绑: %v", work)
 	}
-	if _, ok := groups["Proxy"]["default"]; ok {
+	// 悬空默认项不能再指向已删节点；现在会回退到「全部」这一档。
+	if fallback, _ := groups["Proxy"]["default"].(string); fallback != allPolicyTag {
 		t.Fatalf("指向已删节点的默认项没有清掉: %v", groups["Proxy"])
 	}
 	if _, err := os.Stat(filepath.Join(options.CatalogRoot, id)); !os.IsNotExist(err) {

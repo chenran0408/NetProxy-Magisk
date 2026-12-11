@@ -119,6 +119,14 @@ internal class PolicyRepository(
 
     suspend fun runtimeSnapshot(): PolicySnapshot = client.read("/policy-groups")
 
+    /**
+     * 让后端把配置补齐成当前结构（全部 / 地区组 / Proxy 成员）。
+     * 升级后第一次打开代理页就要能选地区，不能等订阅变化；接口幂等，无变化时不写盘。
+     */
+    suspend fun ensureStructure() {
+        client.post("/policy-groups/ensure", buildJsonObject { })
+    }
+
     // Runtime frames supply status only; persisted config owns the displayed membership.
     fun changes() = client.observe(setOf("groups")).map { result ->
         result.mapCatching { it.getValue("groups").decode<PolicySnapshot>() }

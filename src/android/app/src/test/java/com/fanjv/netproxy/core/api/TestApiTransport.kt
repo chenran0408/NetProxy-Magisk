@@ -23,6 +23,11 @@ internal abstract class TestApiTransport : ModuleApiTransport {
     override suspend fun reconnect(address: String): Unit = error("Unexpected reconnect")
     final override suspend fun <T> request(method: String, path: String, body: JsonObject?, query: Map<String, String>, mutation: Boolean,
         decode: (Int, InputStream) -> T): T {
+        // 结构补齐是幂等的旁路请求，界面每次启动至多发一次；测试的响应表无需关心它。
+        if (path == "/policy-groups/ensure") {
+            val bypass = apiSuccess("{}", "policy.ensured")
+            return bypass.content.byteInputStream().use { decode(bypass.status, it) }
+        }
         val response = respond(ApiTestRequest(method, path, body ?: JsonObject(emptyMap()), query, mutation))
         return response.content.byteInputStream().use { decode(response.status, it) }
     }

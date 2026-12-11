@@ -91,6 +91,7 @@ internal class PolicyViewModel(
     private var runtimeRevision = 0L
     private var configuredEventRevision = ""
     private var configuredRefreshPending = false
+    private var structureEnsured = false
 
     fun setVisible(value: Boolean) {
         if (visible == value) return
@@ -133,6 +134,11 @@ internal class PolicyViewModel(
         if (showProgress) mutable.update { it.copy(refreshing = true) }
         read = viewModelScope.launch {
             try {
+                // 首次读取前补齐结构：升级后不必等订阅变化，打开代理页就能看到地区卡。
+                if (!structureEnsured) {
+                    runCatching { repository.ensureStructure() }
+                        .onSuccess { structureEnsured = true }
+                }
                 val snapshot = repository.snapshot()
                 ensureActive()
                 mutable.update { it.copy(configured = snapshot, stale = false, refreshing = false) }

@@ -257,14 +257,19 @@ func TestSubscriptionUpdateCleansRemovedMember(t *testing.T) {
 	if err := json.Unmarshal(targetCoreRead(t, config), &document); err != nil {
 		t.Fatal(err)
 	}
-	if len(document.Outbounds) != 1 {
-		t.Fatalf("unexpected outbounds: %s", targetCoreRead(t, config))
+	var work map[string]any
+	for _, entry := range document.Outbounds {
+		if tag, _ := entry["tag"].(string); tag == "Work" {
+			work = entry
+		}
 	}
-	group := document.Outbounds[0]
-	if _, ok := group["outbounds"]; ok {
-		t.Fatalf("vanished member was kept: %v", group)
+	if work == nil {
+		t.Fatalf("策略组 Work 丢失: %s", targetCoreRead(t, config))
 	}
-	if _, ok := group["default"]; ok {
-		t.Fatalf("dangling default was kept: %v", group)
+	if _, ok := work["outbounds"]; ok {
+		t.Fatalf("vanished member was kept: %v", work)
+	}
+	if _, ok := work["default"]; ok {
+		t.Fatalf("dangling default was kept: %v", work)
 	}
 }

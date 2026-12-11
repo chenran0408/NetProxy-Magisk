@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,5 +141,36 @@ func TestConfiguredPolicyExpandsOnlyReferencedCatalogProviders(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || string(after) != config {
 		t.Fatalf("offline read changed native config: %v", err)
+	}
+}
+
+func TestEnsurePolicyGroupsCreatesStructureOnce(t *testing.T) {
+	server := resourceFixture(t)
+	config := paths.SingBoxConfig(server.options.SingBoxDir)
+	resourceWriteFile(t, config, `{
+		"outbounds": [
+			{"type":"selector","tag":"Proxy","default":"Auto","use_all_providers":true,"outbounds":["Auto","block","direct"]},
+			{"type":"urltest","tag":"Auto","use_all_providers":true,"outbounds":["block"]},
+			{"type":"direct","tag":"direct"},
+			{"type":"block","tag":"block"}
+		]
+	}`)
+	const route = "/api/v1/policy-groups/ensure"
+	var first map[string]any
+	resourceAssertSuccess(t, server, http.MethodPost, route, "", "policy.ensured", &first)
+	if first["changed"] != true {
+		t.Fatalf("首次补齐未报告变更: %v", first)
+	}
+	content, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(content, []byte(`"tag":"All"`)) && !bytes.Contains(content, []byte(`"tag": "All"`)) {
+		t.Fatalf("持久化配置缺少全部出口: %s", content)
+	}
+	var second map[string]any
+	resourceAssertSuccess(t, server, http.MethodPost, route, "", "policy.ensured", &second)
+	if second["changed"] != false {
+		t.Fatalf("重复补齐不幂等: %v", second)
 	}
 }

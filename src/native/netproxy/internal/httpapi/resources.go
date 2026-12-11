@@ -40,6 +40,7 @@ func (s *Server) registerResources() {
 	}
 	s.route("GET /api/v1/catalog", resourceReadTimeout, false, s.readCatalog)
 	s.route("GET /api/v1/policy-groups", resourceReadTimeout, false, s.readPolicyGroups)
+	s.route("POST /api/v1/policy-groups/ensure", resourceWriteTimeout, false, s.ensurePolicyGroups)
 	s.route("POST /api/v1/policy-groups/select", resourceWriteTimeout, false, s.selectPolicyGroup)
 	s.route("POST /api/v1/policy-groups/delay", resourceWriteTimeout, true, s.requestPolicyDelay)
 	s.route("GET /api/v1/nodes", resourceReadTimeout, false, s.readNodes)

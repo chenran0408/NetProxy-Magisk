@@ -131,6 +131,12 @@ func reconcilePolicyGroups(document map[string]jsontext.Value, scope policyScope
 	})
 }
 
+// EnsurePolicyStructure 把持久化配置补齐为当前结构：全部、地区组、Proxy 成员。
+// 幂等，无变化时不写盘；供界面首次加载时调用，保证升级后立即能用地区选择。
+func EnsurePolicyStructure(ctx context.Context, options Options) (bool, error) {
+	return reconcilePolicyConfig(ctx, options, nil)
+}
+
 // reconcilePolicyConfig 清理持久化配置里的悬空引用。
 // beforeWrite 在真正写盘前调用，用于登记事务快照，保证失败时能恢复。
 func reconcilePolicyConfig(ctx context.Context, options Options, beforeWrite func() error) (bool, error) {
@@ -151,8 +157,17 @@ func reconcilePolicyConfig(ctx context.Context, options Options, beforeWrite fun
 		return false, err
 	}
 	changed, err := reconcilePolicyGroups(document, scope)
-	if err != nil || !changed {
+	if err != nil {
 		return false, err
+	}
+	// 清理之后再补齐：先摘掉悬空引用，再按当前节点重建 All 与地区组，
+	// 顺序反了会把刚生成的地区组当成悬空成员删掉。
+	structure, err := ensurePolicyStructure(document, scope)
+	if err != nil {
+		return false, err
+	}
+	if !changed && !structure {
+		return false, nil
 	}
 	merged, err := json.Marshal(document, json.Deterministic(true), jsontext.WithIndent("  "))
 	if err != nil {

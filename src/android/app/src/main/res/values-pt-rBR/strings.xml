@@ -15,6 +15,12 @@
     <string name="policy_delete_group_summary">Excluir “%1$s”? Os nós e as assinaturas serão mantidos. Remova antes qualquer referência a este grupo.</string>
     <string name="policy_delete_proxy_forbidden">“Proxy” é a saída principal e não pode ser excluída. Escolha um nó na lista para trocar a rota.</string>
     <string name="policy_group_reload">Recarregar</string>
+    <string name="common_clear">Limpar</string>
+    <string name="policy_search_nodes">Pesquisar nós</string>
+    <string name="policy_show_all_nodes">Mostrar todos os %1$d nós</string>
+    <string name="policy_exit_summary">%1$d nós</string>
+    <string name="policy_exit_summary_delay">%1$d · %2$dms</string>
+    <string name="policy_tab_default">Padrão</string>
     <string name="policy_edit_group">Editar grupo de políticas</string>
     <string name="policy_group_name">Nome do grupo</string>
     <string name="policy_group_type">Tipo do grupo</string>

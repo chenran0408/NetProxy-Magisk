@@ -26,6 +26,16 @@ func (s *Server) readPolicyGroups(ctx context.Context, r *http.Request) (contrac
 	return contract.Success("policy.groups", "策略组快照", groups), err
 }
 
+// ensurePolicyGroups 幂等地把配置补齐为当前结构（全部 / 地区组 / Proxy 成员）。
+// 界面首次加载时调用一次，升级后不必等订阅变化就能选地区。
+func (s *Server) ensurePolicyGroups(ctx context.Context, _ *http.Request) (contract.Result, error) {
+	changed, err := module.EnsurePolicyStructure(ctx, s.options)
+	if err != nil {
+		return contract.Result{}, err
+	}
+	return contract.Success("policy.ensured", "策略组结构已就绪", map[string]any{"changed": changed}), nil
+}
+
 func (s *Server) selectPolicyGroup(ctx context.Context, r *http.Request) (contract.Result, error) {
 	var input struct {
 		CoreStartedAtMillis *int64 `json:"core_started_at_millis"`

@@ -66,12 +66,18 @@ import com.fanjv.netproxy.core.ui.component.rememberAppSnackbarHostState
 import com.fanjv.netproxy.core.ui.component.rememberBlurBackdrop
 import com.fanjv.netproxy.core.ui.resolve
 import com.fanjv.netproxy.feature.catalog.presentation.nodes.list.components.NodeCard
+import com.fanjv.netproxy.feature.proxy.data.ALL_GROUP_TAG
 import com.fanjv.netproxy.feature.proxy.data.AUTO_POLICY_TAG
 import com.fanjv.netproxy.feature.proxy.data.PROXY_POLICY_TAG
+import com.fanjv.netproxy.feature.proxy.data.REGION_GROUP_PREFIX
 import com.fanjv.netproxy.feature.proxy.data.autoTagOf
 import com.fanjv.netproxy.feature.proxy.data.PolicyGroup
 import com.fanjv.netproxy.feature.proxy.data.PolicyMember
+import com.fanjv.netproxy.feature.proxy.data.POLICY_NODE_PREVIEW_LIMIT
 import com.fanjv.netproxy.feature.proxy.data.editablePolicyTypes
+import com.fanjv.netproxy.feature.proxy.data.exitCards
+import com.fanjv.netproxy.feature.proxy.data.filterByQuery
+import com.fanjv.netproxy.feature.proxy.data.followedExitGroup
 import com.fanjv.netproxy.navigation.LocalNavigator
 import com.fanjv.netproxy.navigation.Route
 import top.yukonga.miuix.kmp.basic.DropdownEntry
@@ -124,19 +130,29 @@ internal fun PolicyScreen(
     var expanded by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var showDisplay by rememberSaveable { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<PolicyGroup?>(null) }
+    var nodeQuery by rememberSaveable { mutableStateOf("") }
+    var showAllNodes by rememberSaveable { mutableStateOf(false) }
 
     val allGroups = state.snapshot?.groups.orEmpty()
-    // 被其它组引用的自动测速组只作为成员存在（全局 Auto 与每个组的「xx Auto」），不单列页签。
+    // 系统出口（全部、地区）由代理页的地区卡选择，不单列页签；
+    // 被其它组引用的自动测速组只作为成员存在（全局 Auto 与每个组的「xx Auto」）。
     val groups = allGroups.filterNot { group ->
-        group.type == "urltest" && allGroups.any { other ->
-            other.tag != group.tag && other.items.any { it.tag == group.tag }
-        }
+        group.tag == ALL_GROUP_TAG ||
+            group.tag.startsWith(REGION_GROUP_PREFIX) ||
+            (group.type == "urltest" && allGroups.any { other ->
+                other.tag != group.tag && other.items.any { it.tag == group.tag }
+            })
     }
     val selectedIndex = groups.indexOfFirst { it.tag == selectedTag }.coerceAtLeast(0)
     val current = groups.getOrNull(selectedIndex)
     val openTags = expanded ?: listOfNotNull(current?.tag)
     val tabbed = layout == 0
-    val shown = if (tabbed) listOfNotNull(current) else groups
+    // 总出口页签下，节点区跟随当前档：选了地区就只看该地区，选「全部」就看全部节点。
+    val focused = if (tabbed && current?.tag == PROXY_POLICY_TAG && !state.stale) {
+        val exitTag = state.selectedMember(current).ifBlank { current.configuredDefault }
+        state.snapshot?.followedExitGroup(exitTag) ?: current
+    } else current
+    val shown = if (tabbed) listOfNotNull(focused) else groups
     val canTest = state.live && !state.operating
     val canManageCurrent = !state.stale && !state.operating && current?.type in editablePolicyTypes
     val currentHasAuto = current != null && allGroups.any { it.tag == autoTagOf(current.tag) }
@@ -203,7 +219,9 @@ internal fun PolicyScreen(
                     bottomContent = {
                         if (tabbed && groups.isNotEmpty()) {
                             PolicyGroupTabs(
-                                labels = groups.map { it.tag },
+                                labels = groups.map { group ->
+                                    if (group.tag == PROXY_POLICY_TAG) stringResource(R.string.policy_tab_default) else group.tag
+                                },
                                 selectedIndex = selectedIndex,
                                 onSelect = { index -> groups.getOrNull(index)?.let { selectedTag = it.tag } },
                                 backdrop = backdrop,
@@ -262,12 +280,31 @@ internal fun PolicyScreen(
                             ))
                         }
                     }
+                    if (tabbed && current?.tag == PROXY_POLICY_TAG) {
+                        val cards = state.snapshot?.exitCards().orEmpty()
+                        if (cards.isNotEmpty()) {
+                            item(key = "exits", span = { GridItemSpan(maxLineSpan) }) {
+                                PolicyExitRow(
+                                    cards = cards,
+                                    enabled = !state.operating && !state.stale,
+                                    onSelect = { card -> viewModel.select(PROXY_POLICY_TAG, card.tag) },
+                                )
+                            }
+                        }
+                        if ((focused?.items?.size ?: 0) > 1) {
+                            item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
+                                PolicyNodeSearch(value = nodeQuery, onValueChange = { nodeQuery = it })
+                            }
+                        }
+                    }
                     shown.forEach { group ->
-                        val members = group.displayMembers(sort, state.live)
+                        val all = group.displayMembers(sort, state.live).filterByQuery(nodeQuery)
+                        // 未筛选时先只铺前 30 条：几百个节点全量铺开会把地区卡挤到屏幕外。
+                        val members = if (nodeQuery.isBlank() && !showAllNodes) all.take(POLICY_NODE_PREVIEW_LIMIT) else all
                         val open = tabbed || group.tag in openTags
                         if (!tabbed) {
                             item(key = "group:${group.tag}", span = { GridItemSpan(maxLineSpan) }) {
-                                PolicyGroupHeader(group.tag, members.size, open) {
+                                PolicyGroupHeader(group.tag, all.size, open) {
                                     selectedTag = group.tag
                                     expanded = if (open) openTags - group.tag else openTags + group.tag
                                 }
@@ -300,6 +337,11 @@ internal fun PolicyScreen(
                                     itemSize = cardSize,
                                     onClick = { viewModel.select(group.tag, member.tag) },
                                 )
+                            }
+                            if (all.size > members.size) {
+                                item(key = "more:${group.tag}", span = { GridItemSpan(maxLineSpan) }) {
+                                    PolicyShowAll(all.size) { showAllNodes = true }
+                                }
                             }
                         }
                     }

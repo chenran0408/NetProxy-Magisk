@@ -20,7 +20,13 @@ func writeEffectiveConfig(ctx context.Context, singBoxDir, destination string, i
 		return err
 	}
 	// 运行时副本同样清掉悬空引用：任何遗留的失效默认项都会让内核拒绝启动。
-	if _, err := reconcilePolicyGroups(document, runtimePolicyScope(providers)); err != nil {
+	scope := runtimePolicyScope(providers)
+	if _, err := reconcilePolicyGroups(document, scope); err != nil {
+		return err
+	}
+	// 补齐系统出口（全部 / 地区组），Proxy 只引用各档。
+	// 这里只作用于运行时副本，持久化配置由读取与变更路径负责，避免生成动作产生写盘副作用。
+	if _, err := ensurePolicyStructure(document, scope); err != nil {
 		return err
 	}
 	if err := validateConfiguredCatalogProviders(document, providers); err != nil {
