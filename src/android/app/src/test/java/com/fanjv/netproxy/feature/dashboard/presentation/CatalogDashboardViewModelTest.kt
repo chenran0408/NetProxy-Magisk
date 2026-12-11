@@ -353,4 +353,25 @@ class CatalogDashboardViewModelTest {
         assertEquals(UiText.Empty, vm.state.value.notice)
         assertEquals(0L, vm.state.value.noticeId)
     }
+
+    @Test fun coldStartAvailabilityFetchesSnapshotImmediately() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val transport = Transport { snapshot("Rule", "ready") }
+        val vm = CatalogDashboardViewModel(
+            ServiceRepository(ModuleApiClient(transport = transport, eventScope = scope)),
+            1_000L, scope,
+        )
+        try {
+            vm.setVisible(true)
+            assertTrue(vm.state.value.loading)
+            assertFalse(vm.state.value.serviceStatusKnown)
+            vm.setAvailability(ModuleAvailability(ModuleConnectionState.READY))
+            val ready = withTimeout(5_000) { vm.state.first { it.serviceStatusKnown && it.isReady } }
+            assertFalse(ready.loading)
+            assertTrue(ready.showRunningCard)
+            assertTrue(transport.calls.any { it.path == "/service" })
+        } finally {
+            scope.cancel()
+        }
+    }
 }

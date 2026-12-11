@@ -7,8 +7,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -19,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fanjv.netproxy.R
 import com.fanjv.netproxy.core.di.netProxyViewModel
 import com.fanjv.netproxy.core.ui.component.AppBarButton
+import com.fanjv.netproxy.core.ui.component.AppDropdown
 import com.fanjv.netproxy.core.ui.component.CardItem
 import com.fanjv.netproxy.core.ui.component.ContentStatus
 import com.fanjv.netproxy.core.ui.component.groupedCardSection
@@ -62,9 +66,29 @@ internal fun RoutingRulesState.groupedRules(): Map<RuleSection, List<RuleListEnt
 internal fun RoutingRulesScreen(onBack: () -> Unit, viewModel: RoutingRulesViewModel = netProxyViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val navigator = LocalNavigator.current
-    val groups = remember(state.files) { state.groupedRules() }
-    val hasAppRules = RuleSection.Apps in groups
+    val allGroups = remember(state.files) { state.groupedRules() }
+    val allEntries = remember(allGroups) { allGroups.values.flatten() }
+    val hasAppRules = RuleSection.Apps in allGroups
     val customOrder = state.files.getValue(LocalRuleSet.Policy).document?.let { it.automaticPolicyInsertion == null } == true
+    val filterOptions = remember(allEntries) {
+        buildList {
+            for (target in listOf(LocalRuleSet.Proxy, LocalRuleSet.Direct, LocalRuleSet.Block)) {
+                if (allEntries.any { it.identity.target == target }) add("set:${target.tag}")
+            }
+            allEntries.mapNotNull { it.policyTag }.distinct().forEach { add("policy:$it") }
+        }
+    }
+    var selectedFilter by rememberSaveable { mutableStateOf("") }
+    val activeFilter = selectedFilter.takeIf { it in filterOptions }.orEmpty()
+    val groups = remember(allGroups, activeFilter) {
+        if (activeFilter.isEmpty()) allGroups
+        else allGroups.mapValues { (_, list) ->
+            list.filter { entry ->
+                if (activeFilter.startsWith("policy:")) entry.policyTag == activeFilter.removePrefix("policy:")
+                else entry.identity.target.tag == activeFilter.removePrefix("set:")
+            }
+        }.filterValues { it.isNotEmpty() }
+    }
     val appNames by produceState(emptyMap<String, String>(), viewModel, hasAppRules) {
         value = if (hasAppRules) {
             try {
@@ -120,6 +144,23 @@ internal fun RoutingRulesScreen(onBack: () -> Unit, viewModel: RoutingRulesViewM
                 )
             }
         }
+        if (filterOptions.size > 1) {
+            groupedCardSection("filter", { stringResource(R.string.routing_filter_target) }, listOf(CardItem("target_filter") {
+                val filterItems = listOf(stringResource(R.string.routing_filter_all)) + filterOptions.map { key ->
+                    if (key.startsWith("policy:")) key.removePrefix("policy:")
+                    else LocalRuleSet.entries.firstOrNull { it.tag == key.removePrefix("set:") }?.let { stringResource(it.title()) } ?: key
+                }
+                val selectedIdx = if (activeFilter.isEmpty()) 0 else filterOptions.indexOf(activeFilter) + 1
+                AppDropdown(
+                    title = stringResource(R.string.routing_type),
+                    items = filterItems,
+                    selectedIndex = selectedIdx,
+                    onSelectedIndexChange = { index ->
+                        selectedFilter = if (index == 0) "" else filterOptions.getOrElse(index - 1) { "" }
+                    },
+                )
+            }))
+        }
         for (section in RuleSection.entries) {
             val rows = groups[section].orEmpty().map { entry ->
                 val (target, index) = entry.identity
@@ -149,5 +190,5 @@ internal fun RoutingRulesScreen(onBack: () -> Unit, viewModel: RoutingRulesViewM
             if (items.isNotEmpty()) groupedCardSection(section.name, { stringResource(section.title) }, items)
         }
     }
-    RoutingRuleEditorSheet(state, viewModel, onEditJson = { navigator.push(Route.JsonEdit(it.target)) })
+    RoutingRuleEditorSheet(state, viewModel, appNames = appNames, onEditJson = { navigator.push(Route.JsonEdit(it.target)) })
 }

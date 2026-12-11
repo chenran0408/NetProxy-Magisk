@@ -132,6 +132,15 @@ internal class RoutingRulesViewModel(
         mutableState.update { it.copy(draft = draft.copy(policyTag = tag)) }
     }
 
+    fun selectPolicyTarget(tag: String) {
+        val current = state.value
+        val draft = current.draft ?: return
+        if (draft.index != null || current.isLoading || current.isSaving || tag !in current.policyTargets) return
+        mutableState.update {
+            it.copy(draft = draft.copy(target = LocalRuleSet.Policy, policyTag = tag, insertion = null, reviewInsertion = false))
+        }
+    }
+
     fun selectInsertion(position: Int, revision: String) {
         val current = state.value
         val draft = current.draft ?: return

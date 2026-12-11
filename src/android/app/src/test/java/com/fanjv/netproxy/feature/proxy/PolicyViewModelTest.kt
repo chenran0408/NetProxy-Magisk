@@ -19,6 +19,8 @@ import com.fanjv.netproxy.feature.proxy.presentation.PolicyState
 import com.fanjv.netproxy.feature.proxy.presentation.PolicyViewModel
 import com.fanjv.netproxy.feature.proxy.presentation.displayMembers
 import com.fanjv.netproxy.feature.proxy.presentation.displayName
+import com.fanjv.netproxy.feature.proxy.presentation.resolvedSubgroupSelection
+import com.fanjv.netproxy.feature.proxy.presentation.visiblePolicyGroups
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
@@ -202,28 +204,33 @@ class PolicyViewModelTest {
 
         try {
             val first = open()
-            assertEquals(listOf(listOf(0, 0), listOf(0)), first.awaitLive().delaysByGroup())
+            // Live delays from the running core are displayed immediately and persisted.
+            assertEquals(listOf(listOf(0, 90), listOf(90)), first.awaitLive().delaysByGroup())
             first.delay("Work / 组")
+            assertTrue("Work / 组" in first.state.value.testingGroups)
             withTimeout(5_000) { requested.await() }
             publish(snapshot(selected = "Example/日本", delay = 41, delayTime = timestamp + 5))
             withTimeout(5_000) { first.state.first { it.runtime?.groups?.first()?.selected == "Example/日本" } }
             acknowledge.complete(Unit)
             withTimeout(5_000) { first.state.first { !it.operating } }
-            assertEquals(listOf(listOf(0, 41), listOf(0)), first.state.value.delaysByGroup())
+            assertEquals(listOf(listOf(0, 41), listOf(41)), first.state.value.delaysByGroup())
 
-            // A later frame delivers the second result without overwriting the first one.
+            // A later frame delivers the second result and updates live delays.
             publish(snapshot(delay = 42, delayTime = timestamp + 6, directDelay = 20))
-            val measured = listOf(listOf(20, 41), listOf(0))
+            val measured = listOf(listOf(20, 42), listOf(42))
             withTimeout(5_000) { first.state.first { it.delaysByGroup() == measured } }
             first.setVisible(false)
             first.setVisible(true)
             assertEquals(measured, first.awaitLive().delaysByGroup())
             first.setVisible(false)
 
-            // The replacement ViewModel only sees serialized preferences and a fresh API response.
+            // Reopening with a snapshot that temporarily omits delays still restores persisted results for the same core.
+            live = snapshot(delay = 0, delayTime = 0, directDelay = 0, identity = 1234)
             val reopened = open()
             assertEquals(measured, reopened.awaitLive().delaysByGroup())
-            live = snapshot(delay = 23, delayTime = timestamp + 7, identity = 1235)
+
+            // A restarted core resets cached delays and only shows delays reported by the new core.
+            live = snapshot(delay = 0, delayTime = 0, directDelay = 0, identity = 1235)
             reopened.refresh(showProgress = true)
             val restarted = withTimeout(5_000) {
                 reopened.state.first { it.live && it.snapshot?.coreIdentity == 1235L }
@@ -309,6 +316,23 @@ class PolicyViewModelTest {
 
         assertEquals(original, group.displayMembers(3, live = false))
         assertEquals(listOf("C", "B", "direct", "D"), group.displayMembers(3, live = true).map { it.tag })
+    }
+
+    @Test fun nestedUrlTestSubgroupsAreHiddenByDefaultAndResolvedInline() {
+        val hkNode = PolicyMember("Sub/HK-01", "vless", delay = 38, name = "HK-01")
+        val hkAuto = PolicyGroup("香港 Auto", "urltest", selectable = false, items = listOf(hkNode), selected = hkNode.tag)
+        val standaloneAuto = PolicyGroup("Standalone Auto", "urltest", selectable = false, items = listOf(hkNode), selected = hkNode.tag)
+        val hkAutoMember = PolicyMember("香港 Auto", "urltest")
+        val hkSelector = PolicyGroup("香港", "selector", selectable = true, items = listOf(hkAutoMember, hkNode), selected = hkAutoMember.tag)
+        val all = listOf(hkSelector, hkAuto, standaloneAuto)
+
+        assertEquals(listOf("香港", "Standalone Auto"), all.visiblePolicyGroups(showAutoSubgroups = false).map { it.tag })
+        assertEquals(listOf("香港", "香港 Auto", "Standalone Auto"), all.visiblePolicyGroups(showAutoSubgroups = true).map { it.tag })
+
+        val resolved = hkAutoMember.resolvedSubgroupSelection(all.associateBy { it.tag }, live = true)
+        assertEquals("HK-01", resolved?.displayName)
+        assertEquals(38, resolved?.delay)
+        assertEquals(null, hkAutoMember.resolvedSubgroupSelection(all.associateBy { it.tag }, live = false))
     }
 
     @Test fun selectionRequiresLiveSelectorAndPublishesOnlyConfirmedResult() = runBlocking {

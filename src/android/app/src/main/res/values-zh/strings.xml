@@ -12,6 +12,21 @@
     <string name="policy_edit_group">编辑策略组</string>
     <string name="policy_group_name">组名</string>
     <string name="policy_group_type">策略组类型</string>
+    <string name="policy_type_selector">手动选择 (Selector)</string>
+    <string name="policy_type_urltest">自动测速 (URLTest)</string>
+    <string name="policy_region_quick_select">地区快捷筛选</string>
+    <string name="policy_show_auto_subgroups">显示自动测速子组</string>
+    <string name="policy_region_hk">香港</string>
+    <string name="policy_region_tw">台湾</string>
+    <string name="policy_region_jp">日本</string>
+    <string name="policy_region_sg">新加坡</string>
+    <string name="policy_region_us">美国</string>
+    <string name="policy_region_kr">韩国</string>
+    <string name="policy_region_uk">英国</string>
+    <string name="policy_region_de">德国</string>
+    <string name="routing_filter_target">按目标筛选</string>
+    <string name="routing_filter_all">全部</string>
+    <string name="routing_manual_packages">手动输入包名</string>
     <string name="policy_create_subscription_groups">按订阅创建</string>
     <string name="policy_subscription_group_suffix">订阅</string>
     <string name="policy_subscription_groups_created">已创建 %1$d 个策略组</string>
@@ -26,8 +41,8 @@
     <string name="policy_group_default_auto">首个可用成员</string>
     <string name="policy_group_test_url">测速 URL（可选）</string>
     <string name="policy_group_test_interval">测速间隔，例如 3m</string>
-    <string name="policy_group_include">包含过滤（正则）</string>
-    <string name="policy_group_exclude">排除过滤（正则）</string>
+    <string name="policy_group_include">包含过滤（正则，如 香港|日本）</string>
+    <string name="policy_group_exclude">排除过滤（正则，如 剩余流量|过期）</string>
     <string name="policy_group_no_sources">未选择</string>
     <string name="policy_group_sources">成员来源</string>
     <string name="policy_group_behavior">选择与测速</string>
@@ -96,6 +111,7 @@
     <string name="dashboard_service_failed">服务异常</string>
     <string name="dashboard_service_started">服务已启动</string>
     <string name="dashboard_service_stopped">服务已停止</string>
+    <string name="dashboard_service_checking">正在检查服务状态…</string>
     <string name="dashboard_service_status_unavailable">服务状态暂不可用</string>
     <string name="dashboard_mode_changed">出站模式已切换</string>
 
@@ -613,6 +629,7 @@
     <string name="inbound_filter_all">不限制</string>
     <string name="inbound_filter_include">仅包含</string>
     <string name="inbound_filter_exclude">排除</string>
+    <string name="tun_interfaces_local_only">仅本机 (lo)</string>
     <string name="tun_settings">TUN 入站</string>
     <string name="tun_dns">DNS 处理</string>
     <string name="tun_dns_disabled">禁用</string>

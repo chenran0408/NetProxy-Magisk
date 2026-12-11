@@ -93,6 +93,7 @@ internal class CatalogDashboardViewModel(
                 serviceStatusKnown = available && previous.serviceStatusKnown)
         }
         if (available && visible) {
+            if (!previous.connected) refreshSnapshot()
             startUptimeTicker()
             startEvents()
         } else if (!available) {

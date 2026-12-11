@@ -1,9 +1,13 @@
 package com.fanjv.netproxy.feature.proxy.presentation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,7 +34,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
@@ -74,6 +80,37 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 private enum class PolicyPicker(val title: Int) {
     Members(R.string.policy_group_members),
     Providers(R.string.policy_group_providers),
+}
+
+private data class RegionPreset(val labelRes: Int, val pattern: String)
+
+private val policyRegionPresets = listOf(
+    RegionPreset(R.string.policy_region_hk, "香港|HK|Hong\\s?Kong|🇭🇰"),
+    RegionPreset(R.string.policy_region_tw, "台湾|台灣|TW|Taiwan|🇹🇼"),
+    RegionPreset(R.string.policy_region_jp, "日本|JP|Japan|🇯🇵"),
+    RegionPreset(R.string.policy_region_sg, "新加坡|狮城|SG|Singapore|🇸🇬"),
+    RegionPreset(R.string.policy_region_us, "美国|美國|US|United\\s?States|USA|🇺🇸"),
+    RegionPreset(R.string.policy_region_kr, "韩国|韓國|KR|Korea|🇰🇷"),
+    RegionPreset(R.string.policy_region_uk, "英国|英國|UK|GB|United\\s?Kingdom|🇬🇧"),
+    RegionPreset(R.string.policy_region_de, "德国|德國|DE|Germany|🇩🇪"),
+)
+
+internal fun hasRegionPattern(include: String, pattern: String): Boolean {
+    val parts = include.split('|').map(String::trim).filter(String::isNotEmpty).toSet()
+    val tokens = pattern.split('|')
+    return tokens.all { it in parts }
+}
+
+internal fun toggleRegionPattern(include: String, pattern: String): String {
+    val existing = include.split('|').map(String::trim).filter(String::isNotEmpty)
+    val tokens = pattern.split('|')
+    val tokenSet = tokens.toSet()
+    val updated = if (tokens.all { it in existing }) {
+        existing.filterNot { it in tokenSet }
+    } else {
+        (existing + tokens).distinct()
+    }
+    return updated.joinToString("|")
 }
 
 @Composable
@@ -171,7 +208,7 @@ internal fun PolicyGroupEditorScreen(
                         val types = document.typeChoices
                         OverlayDropdownPreference(
                             title = stringResource(R.string.policy_group_type),
-                            items = types.map(::policyTypeLabel),
+                            items = types.map { policyTypeLabel(it) },
                             selectedIndex = types.indexOf(draft.type).coerceAtLeast(0),
                             enabled = enabled,
                             onSelectedIndexChange = { index ->
@@ -211,6 +248,15 @@ internal fun PolicyGroupEditorScreen(
                             focus.clearFocus()
                             picker = PolicyPicker.Providers
                         }
+                    })
+                    if (draft.useAll || draft.providers.isNotEmpty()) add(CardItem("regions") {
+                        PolicyRegionSelector(
+                            include = draft.include,
+                            enabled = enabled,
+                            onToggle = { pattern ->
+                                change { it.copy(include = toggleRegionPattern(it.include, pattern)) }
+                            },
+                        )
                     })
                 })
 
@@ -310,6 +356,48 @@ private fun PolicyField(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PolicyRegionSelector(
+    include: String,
+    enabled: Boolean,
+    onToggle: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.policy_region_quick_select),
+            style = MiuixTheme.textStyles.headline1,
+            color = colorScheme.onSurface,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            policyRegionPresets.forEach { preset ->
+                val selected = hasRegionPattern(include, preset.pattern)
+                val shape = RoundedCornerShape(10.dp)
+                Box(
+                    modifier = Modifier
+                        .clip(shape)
+                        .background(if (selected) colorScheme.primaryContainer else colorScheme.surfaceVariant)
+                        .clickable(enabled = enabled) { onToggle(preset.pattern) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(preset.labelRes),
+                        style = MiuixTheme.textStyles.body2,
+                        color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PolicyPickerPreference(kind: PolicyPicker, count: Int, enabled: Boolean, onClick: () -> Unit) {
     ArrowPreference(
@@ -360,9 +448,10 @@ private fun PolicyChoicesDialog(
     }
 }
 
+@Composable
 private fun policyTypeLabel(type: String): String = when (type) {
-    "selector" -> "Selector"
-    "urltest" -> "URLTest"
+    "selector" -> stringResource(R.string.policy_type_selector)
+    "urltest" -> stringResource(R.string.policy_type_urltest)
     "loadbalance" -> "LoadBalance"
     else -> type
 }

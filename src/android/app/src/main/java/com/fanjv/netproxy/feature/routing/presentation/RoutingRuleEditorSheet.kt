@@ -61,6 +61,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun RoutingRuleEditorSheet(
     state: RoutingRulesState,
     viewModel: RoutingRulesViewModel,
+    appNames: Map<String, String> = emptyMap(),
     onEditJson: (LocalRuleSet) -> Unit,
 ) {
     val editor = state.editor ?: return
@@ -74,6 +75,7 @@ internal fun RoutingRuleEditorSheet(
     val listState = rememberLazyListState()
     var pickingApps by rememberSaveable { mutableStateOf(false) }
     var pickingPosition by rememberSaveable { mutableStateOf(false) }
+    var showManualPackages by rememberSaveable(editor.identity) { mutableStateOf(false) }
     val reload = {
         when {
             reviewingPlacement -> viewModel.reloadPolicyDraft()
@@ -161,64 +163,105 @@ internal fun RoutingRuleEditorSheet(
                             )
                         })
                         if (field == RuleField.PackageName) add(CardItem("choose_apps") {
-                            val count = remember(draft.text) { field.values(draft.text).size }
+                            val selectedPackages = remember(draft.text) { field.values(draft.text) }
+                            val selectedSummary = remember(selectedPackages, appNames) {
+                                when {
+                                    selectedPackages.isEmpty() -> null
+                                    selectedPackages.size <= 2 -> selectedPackages.joinToString(" · ") { appNames[it] ?: it }
+                                    else -> {
+                                        val first = appNames[selectedPackages.first()] ?: selectedPackages.first()
+                                        "$first (+${selectedPackages.size - 1})"
+                                    }
+                                }
+                            }
                             ArrowPreference(
                                 title = stringResource(R.string.routing_pick_apps),
-                                summary = if (count > 1) stringResource(R.string.routing_values_count, count) else null,
+                                summary = selectedSummary,
                                 enabled = !state.isSaving,
                                 onClick = { sheetFocus.clearFocus(); pickingApps = true },
                             )
                         })
-                        add(CardItem("values") {
-                            GlassTextField(
-                                value = draft.text,
-                                onValueChange = { viewModel.updateDraft(field, it) },
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                label = stringResource(if (field == RuleField.PackageName) R.string.routing_package_name else R.string.routing_values),
-                                minLines = 2,
-                                maxLines = 5,
-                                enabled = !state.isSaving,
-                                colors = dialogTextFieldColors(isError = state.inputError != null),
-                                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false,
-                                    keyboardType = if (field == RuleField.DomainKeyword) KeyboardType.Text else KeyboardType.Ascii),
-                            )
-                            val error = state.inputError
-                            Text(
-                                stringResource(error?.message() ?: field.hint()), Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                color = if (error != null) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                style = MiuixTheme.textStyles.footnote2,
-                            )
-                        })
+                        if (field == RuleField.PackageName && !showManualPackages && state.inputError == null) {
+                            add(CardItem("manual_packages") {
+                                BasicComponent(
+                                    title = stringResource(R.string.routing_manual_packages),
+                                    enabled = !state.isSaving,
+                                    onClick = { showManualPackages = true },
+                                )
+                            })
+                        } else {
+                            add(CardItem("values") {
+                                GlassTextField(
+                                    value = draft.text,
+                                    onValueChange = { viewModel.updateDraft(field, it) },
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                    label = stringResource(if (field == RuleField.PackageName) R.string.routing_package_name else R.string.routing_values),
+                                    minLines = 2,
+                                    maxLines = 5,
+                                    enabled = !state.isSaving,
+                                    colors = dialogTextFieldColors(isError = state.inputError != null),
+                                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false,
+                                        keyboardType = if (field == RuleField.DomainKeyword) KeyboardType.Text else KeyboardType.Ascii),
+                                )
+                                val error = state.inputError
+                                Text(
+                                    stringResource(error?.message() ?: field.hint()), Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    color = if (error != null) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    style = MiuixTheme.textStyles.footnote2,
+                                )
+                            })
+                        }
                     }, titleTopPadding = 8.dp)
                     groupedCardSection("action", { stringResource(R.string.routing_section_action) }, buildList {
-                        add(CardItem("target") {
-                            if (identity == null) AppDropdown(
-                                title = stringResource(R.string.routing_type),
-                                items = LocalRuleSet.entries.map { stringResource(it.title()) },
-                                selectedIndex = draft.target.ordinal,
-                                enabled = !state.isSaving,
-                                onSelectedIndexChange = { viewModel.selectTarget(LocalRuleSet.entries[it]) },
-                            ) else BasicComponent(title = stringResource(R.string.routing_type), summary = stringResource(draft.target.title()))
-                        })
-                        if (draft.target == LocalRuleSet.Policy) add(CardItem("group") {
-                            when {
-                                state.policyTargets.isEmpty() -> BasicComponent(
-                                    title = stringResource(R.string.routing_policy_group),
-                                    summary = stringResource(R.string.routing_policy_no_groups),
-                                )
-                                else -> {
-                                    val selected = state.policyTargets.indexOf(draft.policyTag)
-                                    AppDropdown(
-                                        title = stringResource(R.string.routing_policy_group),
-                                        items = listOf(draft.policyTag?.takeIf { selected < 0 }
-                                            ?: stringResource(R.string.routing_policy_choose)) + state.policyTargets,
-                                        selectedIndex = selected + 1,
-                                        enabled = enabled,
-                                        onSelectedIndexChange = { state.policyTargets.getOrNull(it - 1)?.let(viewModel::selectPolicy) },
-                                    )
+                        if (identity == null) {
+                            add(CardItem("target") {
+                                val quickSets = listOf(LocalRuleSet.Proxy, LocalRuleSet.Direct, LocalRuleSet.Block)
+                                val policyTargets = state.policyTargets
+                                val labels = quickSets.map { stringResource(it.title()) } + policyTargets
+                                val selectedIndex = if (draft.target == LocalRuleSet.Policy) {
+                                    val idx = policyTargets.indexOf(draft.policyTag)
+                                    if (idx >= 0) quickSets.size + idx else 0
+                                } else {
+                                    quickSets.indexOf(draft.target).coerceAtLeast(0)
                                 }
-                            }
-                        })
+                                AppDropdown(
+                                    title = stringResource(R.string.routing_type),
+                                    items = labels,
+                                    selectedIndex = selectedIndex,
+                                    enabled = !state.isSaving,
+                                    onSelectedIndexChange = { index ->
+                                        if (index < quickSets.size) {
+                                            viewModel.selectTarget(quickSets[index])
+                                        } else {
+                                            policyTargets.getOrNull(index - quickSets.size)?.let(viewModel::selectPolicyTarget)
+                                        }
+                                    },
+                                )
+                            })
+                        } else {
+                            add(CardItem("target") {
+                                BasicComponent(title = stringResource(R.string.routing_type), summary = stringResource(draft.target.title()))
+                            })
+                            if (draft.target == LocalRuleSet.Policy) add(CardItem("group") {
+                                when {
+                                    state.policyTargets.isEmpty() -> BasicComponent(
+                                        title = stringResource(R.string.routing_policy_group),
+                                        summary = stringResource(R.string.routing_policy_no_groups),
+                                    )
+                                    else -> {
+                                        val selected = state.policyTargets.indexOf(draft.policyTag)
+                                        AppDropdown(
+                                            title = stringResource(R.string.routing_policy_group),
+                                            items = listOf(draft.policyTag?.takeIf { selected < 0 }
+                                                ?: stringResource(R.string.routing_policy_choose)) + state.policyTargets,
+                                            selectedIndex = selected + 1,
+                                            enabled = enabled,
+                                            onSelectedIndexChange = { state.policyTargets.getOrNull(it - 1)?.let(viewModel::selectPolicy) },
+                                        )
+                                    }
+                                }
+                            })
+                        }
                         if (placementDocument != null) add(CardItem("position") {
                             val position = draft.insertion
                             val anchor = position?.let(placementDocument.rules::getOrNull)

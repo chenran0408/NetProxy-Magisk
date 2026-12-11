@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay as sleep
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,11 +53,14 @@ internal data class PolicyState(
 
     val snapshot: PolicySnapshot? by lazy {
         configured?.withRuntime(runtime.takeUnless { runtimeUnavailable }) { tag, member ->
-            if (runtimeConfirmed && delays.coreIdentity == runtime?.coreIdentity) {
-                delays.groups[tag]?.get(member.tag) ?: 0
-            } else 0
+            if (!runtimeConfirmed) 0
+            else member.delay.takeIf { it > 0 }
+                ?: if (delays.coreIdentity == runtime?.coreIdentity) {
+                    delays.groups[tag]?.get(member.tag) ?: 0
+                } else 0
         }
     }
+    val testingGroups: Set<String> get() = manualTests.keys
 }
 
 internal data class ManualPolicyTest(
@@ -82,6 +86,7 @@ internal class PolicyViewModel(
     private var changes: Job? = null
     private var read: Job? = null
     private var runtimeRead: Job? = null
+    private val testWatchers = mutableMapOf<String, Job>()
     private var visible = false
     private var visibilityGeneration = 0L
     private var runtimeRevision = 0L
@@ -96,6 +101,8 @@ internal class PolicyViewModel(
             changes?.cancel()
             read?.cancel()
             runtimeRead?.cancel()
+            testWatchers.values.forEach { it.cancel() }
+            testWatchers.clear()
             mutable.update { it.copy(runtimeConfirmed = false, refreshing = false, manualTests = emptyMap()) }
             return
         }
@@ -168,18 +175,27 @@ internal class PolicyViewModel(
             if (delays.coreIdentity != snapshot.coreIdentity) delays = PolicyDelays(snapshot.coreIdentity)
             if (newTest != null) {
                 tests[newTest.first] = newTest.second
-                delays = delays.copy(groups = delays.groups - newTest.first)
             }
             for (group in snapshot.groups) {
+                val liveDelays = group.items.mapNotNull { item ->
+                    item.delay.takeIf { it > 0 }?.let { item.tag to it }
+                }.toMap()
+                if (liveDelays.isNotEmpty()) {
+                    val merged = delays.groups[group.tag].orEmpty() + liveDelays
+                    if (merged != delays.groups[group.tag]) {
+                        delays = delays.copy(groups = delays.groups + (group.tag to merged))
+                    }
+                }
                 val test = tests[group.tag] ?: continue
                 val fresh = group.items.filter(test::isNew).associate { it.tag to it.delay }
                 if (fresh.isEmpty()) continue
-                val results = delays.groups[group.tag].orEmpty() + fresh
-                delays = delays.copy(groups = delays.groups + (group.tag to results))
-                // Later history updates must not overwrite an already captured manual result.
                 val remaining = test.previous - fresh.keys
-                if (remaining.isEmpty()) tests.remove(group.tag)
-                else tests[group.tag] = test.copy(previous = remaining)
+                if (remaining.isEmpty()) {
+                    tests.remove(group.tag)
+                    testWatchers.remove(group.tag)?.cancel()
+                } else {
+                    tests[group.tag] = test.copy(previous = remaining)
+                }
             }
         }
         if (delays != current.delays) delayStore?.save(delays)
@@ -192,8 +208,12 @@ internal class PolicyViewModel(
         )
     }
 
-    private fun markRuntimeUnavailable() = mutable.update {
-        it.copy(runtimeConfirmed = false, runtimeUnavailable = true, manualTests = emptyMap())
+    private fun markRuntimeUnavailable() {
+        testWatchers.values.forEach { it.cancel() }
+        testWatchers.clear()
+        mutable.update {
+            it.copy(runtimeConfirmed = false, runtimeUnavailable = true, manualTests = emptyMap())
+        }
     }
 
     fun select(group: String, member: String) {
@@ -263,7 +283,13 @@ internal class PolicyViewModel(
         ) else null
         read?.cancel()
         runtimeRead?.cancel()
-        mutable.update { it.copy(operating = true, notice = UiText.Empty) }
+        mutable.update { currentState ->
+            currentState.copy(
+                operating = true,
+                notice = UiText.Empty,
+                manualTests = if (test != null) currentState.manualTests + (group to test) else currentState.manualTests,
+            )
+        }
         viewModelScope.launch {
             try {
                 val confirmed = action(snapshot.coreIdentity)
@@ -274,6 +300,9 @@ internal class PolicyViewModel(
                     if (runtime != null && latest.runtimeConfirmed && runtime.coreIdentity == test.coreIdentity) {
                         // An event may have delivered results before the request was acknowledged.
                         applyRuntime(runtime, group to test)
+                    }
+                    if (group in mutable.value.manualTests) {
+                        scheduleTestWatcher(group, generation)
                     }
                 }
                 if (visible && generation == visibilityGeneration && confirmed != null) {
@@ -291,12 +320,31 @@ internal class PolicyViewModel(
                 throw error
             } catch (error: Exception) {
                 ensureActive()
+                if (test != null) {
+                    testWatchers.remove(group)?.cancel()
+                    mutable.update { it.copy(manualTests = it.manualTests - group) }
+                }
                 postNotice(error.toUiText(), isError = true)
             } finally {
                 mutable.update { it.copy(operating = false) }
                 if (!testDelay || configuredRefreshPending || mutable.value.configured == null) refresh()
                 if (!mutable.value.runtimeConfirmed) refreshRuntime()
             }
+        }
+    }
+
+    private fun scheduleTestWatcher(group: String, generation: Long) {
+        testWatchers.remove(group)?.cancel()
+        testWatchers[group] = viewModelScope.launch {
+            sleep(2_000)
+            if (visible && generation == visibilityGeneration && group in mutable.value.manualTests) {
+                refreshRuntime()
+            }
+            sleep(6_000)
+            if (generation == visibilityGeneration && group in mutable.value.manualTests) {
+                mutable.update { it.copy(manualTests = it.manualTests - group) }
+            }
+            testWatchers.remove(group)
         }
     }
 

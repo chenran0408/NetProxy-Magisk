@@ -29,6 +29,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +68,8 @@ import com.fanjv.netproxy.feature.proxy.data.PolicyMember
 import com.fanjv.netproxy.feature.proxy.data.editablePolicyTypes
 import com.fanjv.netproxy.navigation.LocalNavigator
 import com.fanjv.netproxy.navigation.Route
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
@@ -84,6 +87,7 @@ import top.yukonga.miuix.kmp.icon.symbol.ExpandMore1
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import com.fanjv.netproxy.core.ui.component.AppDialog as OverlayDialog
 import com.fanjv.netproxy.core.ui.component.AppDropdown as OverlayDropdownPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -97,6 +101,7 @@ internal fun PolicyScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val navigator = LocalNavigator.current
     val snackbar = rememberAppSnackbarHostState()
+    val scope = rememberCoroutineScope()
     val scroll = MiuixScrollBehavior()
     val pullToRefresh = rememberPullToRefreshState()
     val refreshTexts = listOf(
@@ -113,18 +118,22 @@ internal fun PolicyScreen(
     var density by remember { mutableIntStateOf(preferences.getInt("density", preferences.getInt("columns", 2) - 1).coerceIn(0, 2)) }
     var cardSize by remember { mutableIntStateOf(preferences.getInt("item_size", 0).coerceIn(0, 2)) }
     var sort by remember { mutableIntStateOf(preferences.getInt("sort", 0).coerceIn(0, 3)) }
+    var showAutoSubgroups by remember { mutableStateOf(preferences.getBoolean("show_auto_subgroups", false)) }
     var selectedTag by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var showDisplay by rememberSaveable { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<PolicyGroup?>(null) }
 
-    val groups = state.snapshot?.groups.orEmpty()
+    val allGroups = state.snapshot?.groups.orEmpty()
+    val groupsByTag = remember(allGroups) { allGroups.associateBy { it.tag } }
+    val groups = remember(allGroups, showAutoSubgroups) { allGroups.visiblePolicyGroups(showAutoSubgroups) }
     val selectedIndex = groups.indexOfFirst { it.tag == selectedTag }.coerceAtLeast(0)
     val current = groups.getOrNull(selectedIndex)
     val openTags = expanded ?: listOfNotNull(current?.tag)
     val tabbed = layout == 0
     val shown = if (tabbed) listOfNotNull(current) else groups
     val canTest = state.live && !state.operating
+    val isTestingCurrent = if (tabbed) current?.tag in state.testingGroups else state.testingGroups.isNotEmpty()
     val canManageCurrent = !state.stale && !state.operating && current?.type in editablePolicyTypes
     val subscriptionSuffix = stringResource(R.string.policy_subscription_group_suffix)
 
@@ -134,8 +143,13 @@ internal fun PolicyScreen(
         entries = listOf(DropdownEntry(items = listOf(
                                 DropdownItem(
                                     text = stringResource(R.string.node_test_current_group),
-                                    enabled = canTest && current?.items?.any { it.runtimeAvailable } == true,
+                                    enabled = canTest && current?.tag !in state.testingGroups &&
+                                        current?.items?.any { it.runtimeAvailable } == true,
                                     onClick = { current?.let { viewModel.delay(it.tag) } },
+                                ),
+                                DropdownItem(
+                                    text = stringResource(R.string.routing_rules),
+                                    onClick = { navigator.push(Route.RoutingRules) },
                                 ),
                                 DropdownItem(
                                     text = stringResource(R.string.node_display_settings),
@@ -177,7 +191,16 @@ internal fun PolicyScreen(
                     title = stringResource(R.string.proxies),
                     color = barColor,
                     scrollBehavior = scroll,
-                    actions = { moreButton() },
+                    actions = {
+                        if (isTestingCurrent) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.padding(end = 8.dp),
+                                size = 20.dp,
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                        moreButton()
+                    },
                     bottomContent = {
                         if (tabbed && groups.isNotEmpty()) {
                             PolicyGroupTabs(
@@ -242,12 +265,44 @@ internal fun PolicyScreen(
                     }
                     shown.forEach { group ->
                         val open = tabbed || group.tag in openTags
+                        val members = group.displayMembers(sort, state.live)
+                        val selectedTagInGroup = state.selectedMember(group)
+                        val selectedItem = members.firstOrNull { it.tag == selectedTagInGroup }
+                        val resolvedSelected = selectedItem?.resolvedSubgroupSelection(groupsByTag, state.live)
+                        val selectedDisplayName = when {
+                            selectedItem == null -> null
+                            resolvedSelected != null -> "${selectedItem.displayName} → ${resolvedSelected.displayName}"
+                            else -> selectedItem.displayName
+                        }
+                        val selectedLatency = (selectedItem?.delay?.takeIf { it > 0 } ?: resolvedSelected?.delay?.takeIf { it > 0 })
+                            ?.takeIf { state.live }
                         if (!tabbed) {
                             item(key = "group:${group.tag}", span = { GridItemSpan(maxLineSpan) }) {
-                                PolicyGroupHeader(group.tag, group.items.size, open) {
+                                PolicyGroupHeader(
+                                    name = group.tag,
+                                    count = group.items.size,
+                                    selectedName = selectedDisplayName,
+                                    selectedLatency = selectedLatency,
+                                    expanded = open,
+                                ) {
                                     selectedTag = group.tag
                                     expanded = if (open) openTags - group.tag else openTags + group.tag
                                 }
+                            }
+                        } else if (selectedItem != null && selectedDisplayName != null && members.size > 6) {
+                            val selectedMemberIndex = members.indexOfFirst { it.tag == selectedItem.tag }
+                            item(key = "current:${group.tag}", span = { GridItemSpan(maxLineSpan) }) {
+                                PolicySelectedSummaryBar(
+                                    selectedName = selectedDisplayName,
+                                    selectedLatency = selectedLatency,
+                                    onClick = {
+                                        if (selectedMemberIndex >= 0) {
+                                            val headerOffset = (if (state.stale || state.runtimeUnavailable) 1 else 0) +
+                                                1 + (if (group.unavailableProviders.isNotEmpty()) 1 else 0)
+                                            scope.launch { gridState.animateScrollToItem(headerOffset + selectedMemberIndex) }
+                                        }
+                                    },
+                                )
                             }
                         }
                         if (open) {
@@ -265,13 +320,16 @@ internal fun PolicyScreen(
                                     )
                                 }
                             }
-                            items(group.displayMembers(sort, state.live), key = { member ->
+                            items(members, key = { member ->
                                 "member:${group.tag.length}:${group.tag}${member.tag}"
                             }) { member ->
+                                val resolved = member.resolvedSubgroupSelection(groupsByTag, state.live)
+                                val effectiveDelay = (member.delay.takeIf { it > 0 } ?: resolved?.delay?.takeIf { it > 0 })
+                                    ?.takeIf { state.live }
                                 NodeCard(
                                     title = member.displayName,
-                                    protocol = member.type.uppercase(),
-                                    latency = member.delay.takeIf { state.live && it > 0 }?.toString(),
+                                    protocol = resolved?.displayName ?: member.type.uppercase(),
+                                    latency = effectiveDelay?.toString(),
                                     selected = state.selectedMember(group) == member.tag,
                                     enabled = state.canSelect(group, member),
                                     itemSize = cardSize,
@@ -350,6 +408,15 @@ internal fun PolicyScreen(
                     selectedIndex = cardSize,
                     onSelectedIndexChange = { cardSize = it; preferences.edit { putInt("item_size", it) } },
                 )
+                AppOverlayListDivider()
+                SwitchPreference(
+                    title = stringResource(R.string.policy_show_auto_subgroups),
+                    checked = showAutoSubgroups,
+                    onCheckedChange = {
+                        showAutoSubgroups = it
+                        preferences.edit { putBoolean("show_auto_subgroups", it) }
+                    },
+                )
             }
             AppDialogButton(
                 text = stringResource(R.string.common_done),
@@ -362,7 +429,19 @@ internal fun PolicyScreen(
 }
 
 @Composable
-private fun PolicyGroupHeader(name: String, count: Int, expanded: Boolean, onClick: () -> Unit) {
+private fun PolicyGroupHeader(
+    name: String,
+    count: Int,
+    selectedName: String?,
+    selectedLatency: Int?,
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    val summary = buildList {
+        if (!selectedName.isNullOrBlank()) add(selectedName)
+        if (selectedLatency != null) add("${selectedLatency}ms")
+        add(stringResource(R.string.node_count, count))
+    }.joinToString(" · ")
     AppContentCard(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 16.dp,
@@ -378,9 +457,11 @@ private fun PolicyGroupHeader(name: String, count: Int, expanded: Boolean, onCli
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = stringResource(R.string.node_count, count),
+                    text = summary,
                     style = MiuixTheme.textStyles.body2,
                     color = colorScheme.onSurfaceVariantActions,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Icon(
@@ -393,6 +474,47 @@ private fun PolicyGroupHeader(name: String, count: Int, expanded: Boolean, onCli
     }
 }
 
+@Composable
+private fun PolicySelectedSummaryBar(
+    selectedName: String,
+    selectedLatency: Int?,
+    onClick: () -> Unit,
+) {
+    AppContentCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 14.dp,
+        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.dashboard_current_node),
+                style = MiuixTheme.textStyles.footnote1,
+                color = colorScheme.onSurfaceVariantActions,
+            )
+            Text(
+                text = selectedName,
+                modifier = Modifier.weight(1f),
+                style = MiuixTheme.textStyles.body2.copy(fontWeight = FontWeight.Medium),
+                color = colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (selectedLatency != null) {
+                Text(
+                    text = "${selectedLatency}ms",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colorScheme.onSurfaceVariantActions,
+                )
+            }
+        }
+    }
+}
+
 internal val PolicyMember.displayName: String
     get() = name.ifEmpty { tag }
 
@@ -401,4 +523,23 @@ internal fun PolicyGroup.displayMembers(sort: Int, live: Boolean): List<PolicyMe
     2 -> items.sortedWith(compareBy<PolicyMember> { it.type }.thenBy { it.displayName.lowercase() })
     3 -> if (live) items.sortedBy { it.delay.takeIf { delay -> delay > 0 } ?: Int.MAX_VALUE } else items
     else -> items
+}
+
+internal fun List<PolicyGroup>.visiblePolicyGroups(showAutoSubgroups: Boolean): List<PolicyGroup> {
+    if (showAutoSubgroups) return this
+    val referencedBySelector = filter { it.type.equals("selector", ignoreCase = true) }
+        .flatMap { group -> group.items.map { it.tag } }
+        .toSet()
+    return filterNot { it.type.equals("urltest", ignoreCase = true) && it.tag in referencedBySelector }
+        .ifEmpty { this }
+}
+
+internal fun PolicyMember.resolvedSubgroupSelection(
+    groupsByTag: Map<String, PolicyGroup>,
+    live: Boolean,
+): PolicyMember? {
+    if (!live) return null
+    val sub = groupsByTag[tag] ?: return null
+    if (sub.selected.isEmpty()) return null
+    return sub.items.firstOrNull { it.tag == sub.selected }
 }

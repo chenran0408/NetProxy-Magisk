@@ -314,15 +314,8 @@ private fun LazyListScope.ebpfForm(
     ).withProgress(applyingField))
     for ((path, part, title) in listOf(Triple("local", local, R.string.ebpf_local_settings), Triple("shared", shared, R.string.ebpf_shared_settings))) {
         val isLocal = path == "local"
+        if (!part.flagAt("enabled") && !advanced) continue
         val items = mutableListOf(
-            CardItem("$path.data_plane") {
-                NativeDropdown(R.string.ebpf_data_plane, part.ebpfDataPlane(),
-                    if (isLocal) LOCAL_EBPF_DATA_PLANES else SHARED_EBPF_DATA_PLANES,
-                    listOf(R.string.ebpf_data_plane_socket_assign,
-                        if (isLocal) R.string.ebpf_data_plane_cgroup else R.string.ebpf_data_plane_packet_rewrite), enabled) {
-                    vm.setEbpfDataPlane(path, it)
-                }
-            },
             CardItem("$path.dns_mode") {
                 NativeDropdown(if (isLocal) R.string.ebpf_local_dns_mode else R.string.ebpf_shared_dns_mode,
                     part.ebpfDnsMode(), listOf("hijack", "respect_policy", "off"),
@@ -335,17 +328,29 @@ private fun LazyListScope.ebpfForm(
             toggleItem("$path.bypass_private_address", R.string.ebpf_bypass_private_address, part.flagAt("bypass_private_address", true), enabled) {
                 vm.setField("$path.bypass_private_address", JsonPrimitive(it))
             },
-            textItem("$path.bypass_port", if (isLocal) R.string.ebpf_local_bypass_ports else R.string.ebpf_shared_bypass_ports, part, enabled, InputKind.Ports, edit),
-            textItem("$path.bypass_port_range", if (isLocal) R.string.ebpf_local_bypass_port_ranges else R.string.ebpf_shared_bypass_port_ranges, part, enabled, InputKind.List, edit),
-            textItem("$path.bypass_rule_set", R.string.ebpf_bypass_rule_sets, part, enabled, InputKind.RuleSet, edit)
         )
-        if (!isLocal) items += listOf(
-            textItem("shared.interface", R.string.ebpf_shared_interfaces, part, enabled, InputKind.Interface, edit),
-            textItem("shared.include_source_cidr", R.string.ebpf_shared_include_source_cidrs, part, enabled, InputKind.Cidr, edit),
-            textItem("shared.exclude_source_cidr", R.string.ebpf_shared_exclude_source_cidrs, part, enabled, InputKind.Cidr, edit),
-            textItem("shared.include_mac_address", R.string.ebpf_shared_include_mac_addresses, part, enabled, InputKind.Mac, edit),
-            textItem("shared.exclude_mac_address", R.string.ebpf_shared_exclude_mac_addresses, part, enabled, InputKind.Mac, edit)
-        )
+        if (!isLocal) items += textItem("shared.interface", R.string.ebpf_shared_interfaces, part, enabled, InputKind.Interface, edit)
+        if (advanced) {
+            items += listOf(
+                CardItem("$path.data_plane") {
+                    NativeDropdown(R.string.ebpf_data_plane, part.ebpfDataPlane(),
+                        if (isLocal) LOCAL_EBPF_DATA_PLANES else SHARED_EBPF_DATA_PLANES,
+                        listOf(R.string.ebpf_data_plane_socket_assign,
+                            if (isLocal) R.string.ebpf_data_plane_cgroup else R.string.ebpf_data_plane_packet_rewrite), enabled) {
+                        vm.setEbpfDataPlane(path, it)
+                    }
+                },
+                textItem("$path.bypass_port", if (isLocal) R.string.ebpf_local_bypass_ports else R.string.ebpf_shared_bypass_ports, part, enabled, InputKind.Ports, edit),
+                textItem("$path.bypass_port_range", if (isLocal) R.string.ebpf_local_bypass_port_ranges else R.string.ebpf_shared_bypass_port_ranges, part, enabled, InputKind.List, edit),
+                textItem("$path.bypass_rule_set", R.string.ebpf_bypass_rule_sets, part, enabled, InputKind.RuleSet, edit)
+            )
+            if (!isLocal) items += listOf(
+                textItem("shared.include_source_cidr", R.string.ebpf_shared_include_source_cidrs, part, enabled, InputKind.Cidr, edit),
+                textItem("shared.exclude_source_cidr", R.string.ebpf_shared_exclude_source_cidrs, part, enabled, InputKind.Cidr, edit),
+                textItem("shared.include_mac_address", R.string.ebpf_shared_include_mac_addresses, part, enabled, InputKind.Mac, edit),
+                textItem("shared.exclude_mac_address", R.string.ebpf_shared_exclude_mac_addresses, part, enabled, InputKind.Mac, edit)
+            )
+        }
         groupedCardSection("ebpf_$path", { stringResource(title) }, items.withProgress(applyingField))
     }
     if (advanced) groupedCardSection("ebpf_advanced", { stringResource(R.string.inbound_advanced) }, listOf(
@@ -431,12 +436,17 @@ private fun filterItem(include: String, exclude: String, @StringRes title: Int, 
         val values = native.listAt(if (mode == "exclude") exclude else include)
         val value = values.joinToString("\n")
         val label = stringResource(title)
-        val summary = when (mode) {
-            "include" -> stringResource(R.string.inbound_filter_include)
-            "exclude" -> stringResource(R.string.inbound_filter_exclude)
-            else -> stringResource(R.string.inbound_filter_all)
+        val summary = if (include == "include_interface" && mode == "include" && values == listOf("lo")) {
+            stringResource(R.string.tun_interfaces_local_only)
+        } else {
+            val modeLabel = when (mode) {
+                "include" -> stringResource(R.string.inbound_filter_include)
+                "exclude" -> stringResource(R.string.inbound_filter_exclude)
+                else -> stringResource(R.string.inbound_filter_all)
+            }
+            listOf(modeLabel, value).filter(String::isNotBlank).joinToString(": ")
         }
-        ArrowPreference(label, summary = listOf(summary, value).filter(String::isNotBlank).joinToString(": "),
+        ArrowPreference(label, summary = summary,
             enabled = enabled, onClick = { edit(FieldEdit(include, label, value, kind, exclude, mode, values = values)) })
     }
 

@@ -114,6 +114,8 @@ internal fun CatalogDashboardScreen(
                     val serviceSummary = when {
                         state.isStarting -> stringResource(R.string.service_starting)
                         state.isStopping -> stringResource(R.string.service_stopping)
+                        state.connection == null || (state.connected && state.loading && !state.serviceStatusKnown) ->
+                            stringResource(R.string.dashboard_service_checking)
                         state.connected && !state.loading && !state.serviceStatusKnown &&
                             (state.serviceError.isNotBlank() || !state.showRunningCard) ->
                             stringResource(R.string.dashboard_service_status_unavailable)
