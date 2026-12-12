@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ContactPage
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -96,8 +97,8 @@ internal fun SettingsScreen(
                 groupedCardSection(
                     keyPrefix = "settings_entries",
                     title = { stringResource(R.string.settings_section_proxy) },
-                    items = listOf(
-                        CardItem("inbound") {
+                    items = buildList {
+                        add(CardItem("inbound") {
                             ArrowPreference(
                                 title = stringResource(R.string.inbound_settings),
                                 summary = stringResource(R.string.inbound_settings_summary),
@@ -111,8 +112,8 @@ internal fun SettingsScreen(
                                 },
                                 onClick = { navigator.push(Route.InboundSettings) }
                             )
-                        },
-                        CardItem("network") {
+                        })
+                        add(CardItem("network") {
                             ArrowPreference(
                                 title = stringResource(R.string.network_matching),
                                 summary = stringResource(R.string.network_matching_summary),
@@ -126,8 +127,8 @@ internal fun SettingsScreen(
                                 },
                                 onClick = { navigator.push(Route.NetworkMatching) }
                             )
-                        },
-                        CardItem("routing") {
+                        })
+                        add(CardItem("routing") {
                             ArrowPreference(
                                 title = stringResource(R.string.routing_rules),
                                 summary = stringResource(R.string.routing_rules_summary),
@@ -137,8 +138,25 @@ internal fun SettingsScreen(
                                 },
                                 onClick = { navigator.push(Route.RoutingRules) }
                             )
-                        },
-                        CardItem("kernel") {
+                        })
+                        if (available) add(CardItem("blockProxyIpv6") {
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_block_proxy_ipv6),
+                                summary = stringResource(R.string.settings_block_proxy_ipv6_summary),
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Dns,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground
+                                    )
+                                },
+                                checked = settings.blockProxyIpv6,
+                                enabled = settings.hasLoaded && settings.hasProxyIpv6Config && !settings.isSavingProxyIpv6,
+                                onCheckedChange = { viewModel.setBlockProxyIpv6(it) }
+                            )
+                        })
+                        add(CardItem("kernel") {
                             ArrowPreference(
                                 title = stringResource(R.string.kernel_settings),
                                 summary = stringResource(R.string.kernel_settings_summary),
@@ -152,8 +170,8 @@ internal fun SettingsScreen(
                                 },
                                 onClick = { navigator.push(Route.KernelSettings) }
                             )
-                        },
-                    ),
+                        })
+                    },
                 )
 
                 groupedCardSection(

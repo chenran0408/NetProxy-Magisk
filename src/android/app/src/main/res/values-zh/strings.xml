@@ -27,6 +27,8 @@
     <string name="routing_filter_target">按目标筛选</string>
     <string name="routing_filter_all">全部</string>
     <string name="routing_manual_packages">手动输入包名</string>
+    <string name="settings_block_proxy_ipv6">屏蔽代理侧 IPv6</string>
+    <string name="settings_block_proxy_ipv6_summary">海外与代理流量仅返回 IPv4，保留国内直连 IPv6</string>
     <string name="policy_create_subscription_groups">按订阅创建</string>
     <string name="policy_subscription_group_suffix">订阅</string>
     <string name="policy_subscription_groups_created">已创建 %1$d 个策略组</string>
@@ -702,6 +704,8 @@
     <string name="routing_port_range">目标端口范围</string>
     <string name="routing_package_name">Android 包名</string>
     <string name="routing_pick_apps">选择已安装应用</string>
+    <string name="routing_add_google_deps">补齐 Google 核心依赖（+%1$d）</string>
+    <string name="routing_add_google_deps_summary">同时加入 Google、Play 服务与商店，避免 AI 出口不一致</string>
     <string name="routing_retry_apps">重新加载应用</string>
     <string name="routing_apps_unavailable">无法读取应用列表，仍可手动输入包名。</string>
     <string name="routing_apps_empty">未找到已安装的应用。</string>

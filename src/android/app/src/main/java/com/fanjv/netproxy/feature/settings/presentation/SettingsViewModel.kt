@@ -5,9 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.fanjv.netproxy.core.config.ConfigurationWrites
 import com.fanjv.netproxy.core.ui.userMessage
 import com.fanjv.netproxy.feature.settings.data.ConfigRepository
+import com.fanjv.netproxy.feature.settings.model.ConfigSnapshot
 import com.fanjv.netproxy.feature.settings.model.ModuleAutoStartConfig
 import com.fanjv.netproxy.feature.settings.model.ModuleWifiConfig
 import com.fanjv.netproxy.feature.settings.model.WifiPolicySettings
+import com.fanjv.netproxy.feature.settings.model.isProxyIpv6Blocked
+import com.fanjv.netproxy.feature.settings.model.withProxyIpv6Blocked
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +32,7 @@ internal class SettingsViewModel(
     val state = mutableState.asStateFlow()
     private var wifiSnapshot: ModuleWifiConfig? = null
     private var autoStartSnapshot: ModuleAutoStartConfig? = null
+    private var dnsSnapshot: ConfigSnapshot? = null
     private val confirmedWifi get() = wifiSnapshot?.wifi ?: WifiPolicySettings()
     private var saveJob: Job? = null
     private var requestedWifi: WifiPolicySettings? = null
@@ -119,15 +123,49 @@ internal class SettingsViewModel(
         })
     }
 
+    fun setBlockProxyIpv6(value: Boolean) {
+        if (!state.value.hasLoaded || !state.value.hasProxyIpv6Config || state.value.isSavingProxyIpv6 || state.value.isLoading) return
+        val previous = dnsSnapshot ?: return
+        if (value == state.value.blockProxyIpv6) return
+        val updatedContent = runCatching { withProxyIpv6Blocked(previous.content, value) }
+            .getOrElse { error ->
+                mutableState.update { it.copy(error = error.userMessage()) }
+                return
+            }
+        mutableState.update { it.copy(isSavingProxyIpv6 = true, error = "") }
+        writes.launch("singbox/dns", write = {
+            try {
+                val revision = repository.apply("singbox/dns", updatedContent, previous.revision)
+                dnsSnapshot = ConfigSnapshot(updatedContent, revision)
+                mutableState.update { it.copy(blockProxyIpv6 = value) }
+            } finally {
+                mutableState.update { it.copy(isSavingProxyIpv6 = false) }
+            }
+        }, onFailure = { error ->
+            dnsSnapshot = null
+            mutableState.update { it.copy(hasProxyIpv6Config = false, error = error.userMessage()) }
+        })
+    }
+
     private suspend fun readSettings(): SettingsUiState {
         val wifi = repository.readWifi()
         val autoStart = repository.readAutoStart()
+        val dns = try {
+            repository.readSnapshot("singbox/dns")
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
         currentCoroutineContext().ensureActive()
         wifiSnapshot = wifi
         autoStartSnapshot = autoStart
+        dnsSnapshot = dns
         val settings = SettingsUiState(
             hasLoaded = true,
             autoStartEnabled = autoStart.enabled,
+            blockProxyIpv6 = dns?.let { isProxyIpv6Blocked(it.content) } ?: false,
+            hasProxyIpv6Config = dns != null,
             wifi = wifi.wifi
         )
         return settings

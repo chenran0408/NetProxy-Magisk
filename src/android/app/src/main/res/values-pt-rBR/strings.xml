@@ -27,6 +27,8 @@
     <string name="routing_filter_target">Filtrar por destino</string>
     <string name="routing_filter_all">Todos</string>
     <string name="routing_manual_packages">Inserir nomes de pacotes manualmente</string>
+    <string name="settings_block_proxy_ipv6">Bloquear IPv6 no proxy</string>
+    <string name="settings_block_proxy_ipv6_summary">Retornar apenas IPv4 no tráfego com proxy, mantendo IPv6 direto</string>
     <string name="policy_create_subscription_groups">Criar a partir de assinaturas</string>
     <string name="policy_subscription_group_suffix">Assinatura</string>
     <string name="policy_subscription_groups_created">Grupos criados: %1$d</string>
@@ -672,6 +674,8 @@
     <string name="routing_port_range">Intervalo de portas de destino</string>
     <string name="routing_package_name">Nome do pacote Android</string>
     <string name="routing_pick_apps">Selecionar apps instalados</string>
+    <string name="routing_add_google_deps">Adicionar dependências do Google (+%1$d)</string>
+    <string name="routing_add_google_deps_summary">Incluir Google, Play Services e Store para saída de IA consistente</string>
     <string name="routing_retry_apps">Carregar apps novamente</string>
     <string name="routing_apps_unavailable">Não foi possível carregar a lista. Você ainda pode digitar os nomes dos pacotes.</string>
     <string name="routing_apps_empty">Nenhum app instalado foi encontrado.</string>

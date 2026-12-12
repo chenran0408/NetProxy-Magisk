@@ -189,8 +189,12 @@ class ConfigRepositoryTest {
         val client = ModuleApiClient(transport = TestApiTransport { args ->
             if (args.method == "GET") {
                 reads++
-                if (args.target == "module/wifi") snapshot(content, "$revision")
-                else snapshot("""{"auto_start":false}""", "auto")
+                when (args.target) {
+                    "module/wifi" -> snapshot(content, "$revision")
+                    "module/auto_start" -> snapshot("""{"auto_start":false}""", "auto")
+                    "singbox/dns" -> snapshot("""{"dns":{}}""", "dns")
+                    else -> error("Unexpected config target: ${args.target}")
+                }
             } else {
                 entered.complete(Unit); withTimeout(5_000) { release.await() }
                 args.assertConfig("PUT", "module/wifi", "$revision")
@@ -211,11 +215,11 @@ class ConfigRepositoryTest {
             val reopened = SettingsViewModel(repository, this, writes)
             reopened.refresh(); yield()
             assertTrue(reopened.state.value.isLoading)
-            assertEquals(2, reads)
+            assertEquals(3, reads)
             release.complete(Unit)
             withTimeout(5_000) { reopened.state.first { it.hasLoaded } }
             assertTrue(reopened.state.value.wifi.enabled)
-            assertEquals(4, reads)
+            assertEquals(6, reads)
             assertEquals(1, revision)
             assertTrue(temporaryFolder.root.listFiles()!!.isEmpty())
         } finally { release.complete(Unit); pageScope.cancel(); saveScope.cancel() }

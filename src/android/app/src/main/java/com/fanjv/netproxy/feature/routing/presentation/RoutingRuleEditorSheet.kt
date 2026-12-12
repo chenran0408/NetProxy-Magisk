@@ -57,6 +57,18 @@ import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+private val AI_APP_PACKAGES = setOf("com.openai.chatgpt", "com.google.android.apps.bard")
+private val AI_GOOGLE_DEPENDENCIES = listOf(
+    "com.google.android.googlequicksearchbox",
+    "com.google.android.gms",
+    "com.android.vending",
+)
+
+internal fun missingAiGoogleDependencies(selectedPackages: List<String>): List<String> {
+    if (selectedPackages.none { it in AI_APP_PACKAGES }) return emptyList()
+    return AI_GOOGLE_DEPENDENCIES.filterNot { it in selectedPackages }
+}
+
 @Composable
 internal fun RoutingRuleEditorSheet(
     state: RoutingRulesState,
@@ -152,6 +164,12 @@ internal fun RoutingRuleEditorSheet(
 
                 if (field != null) {
                     val enabled = state.editable(draft.target) && state.deleting == null
+                    val selectedPackages = if (field == RuleField.PackageName) field.values(draft.text) else emptyList()
+                    val missing = if (field == RuleField.PackageName && draft.target == LocalRuleSet.Policy) {
+                        missingAiGoogleDependencies(selectedPackages)
+                    } else {
+                        emptyList()
+                    }
                     groupedCardSection("match", { stringResource(R.string.routing_section_match) }, buildList {
                         add(CardItem("kind") {
                             AppDropdown(
@@ -163,7 +181,6 @@ internal fun RoutingRuleEditorSheet(
                             )
                         })
                         if (field == RuleField.PackageName) add(CardItem("choose_apps") {
-                            val selectedPackages = remember(draft.text) { field.values(draft.text) }
                             val selectedSummary = remember(selectedPackages, appNames) {
                                 when {
                                     selectedPackages.isEmpty() -> null
@@ -179,6 +196,19 @@ internal fun RoutingRuleEditorSheet(
                                 summary = selectedSummary,
                                 enabled = !state.isSaving,
                                 onClick = { sheetFocus.clearFocus(); pickingApps = true },
+                            )
+                        })
+                        if (missing.isNotEmpty()) add(CardItem("ai_google_deps") {
+                            BasicComponent(
+                                title = stringResource(R.string.routing_add_google_deps, missing.size),
+                                summary = stringResource(R.string.routing_add_google_deps_summary),
+                                enabled = !state.isSaving,
+                                onClick = {
+                                    viewModel.updateDraft(
+                                        RuleField.PackageName,
+                                        (selectedPackages + missing).distinct().joinToString("\n"),
+                                    )
+                                },
                             )
                         })
                         if (field == RuleField.PackageName && !showManualPackages && state.inputError == null) {

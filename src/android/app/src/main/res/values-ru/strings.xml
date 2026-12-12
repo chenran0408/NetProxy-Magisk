@@ -27,6 +27,8 @@
     <string name="routing_filter_target">Фильтр по назначению</string>
     <string name="routing_filter_all">Все</string>
     <string name="routing_manual_packages">Ввести имена пакетов вручную</string>
+    <string name="settings_block_proxy_ipv6">Блокировать IPv6 через прокси</string>
+    <string name="settings_block_proxy_ipv6_summary">Возвращать только IPv4 для прокси-трафика, сохраняя прямой IPv6</string>
     <string name="policy_create_subscription_groups">Создать из подписок</string>
     <string name="policy_subscription_group_suffix">Подписка</string>
     <string name="policy_subscription_groups_created">Создано групп: %1$d</string>
@@ -672,6 +674,8 @@
     <string name="routing_port_range">Диапазон портов назначения</string>
     <string name="routing_package_name">Имя пакета Android</string>
     <string name="routing_pick_apps">Выбрать установленные приложения</string>
+    <string name="routing_add_google_deps">Добавить сервисы Google (+%1$d)</string>
+    <string name="routing_add_google_deps_summary">Включить Google, Play Services и Store для единого выхода AI</string>
     <string name="routing_retry_apps">Загрузить приложения снова</string>
     <string name="routing_apps_unavailable">Не удалось загрузить список. Имена пакетов можно ввести вручную.</string>
     <string name="routing_apps_empty">Установленные приложения не найдены.</string>

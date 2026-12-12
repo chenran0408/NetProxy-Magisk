@@ -7,13 +7,16 @@ import com.fanjv.netproxy.feature.settings.model.WifiPolicySettings
 data class SettingsUiState(
     val hasLoaded: Boolean = false,
     val autoStartEnabled: Boolean = false,
+    val blockProxyIpv6: Boolean = false,
+    val hasProxyIpv6Config: Boolean = false,
     val wifi: WifiPolicySettings = WifiPolicySettings(),
     val isLoading: Boolean = false,
     val isSavingWifi: Boolean = false,
     val isSavingAutoStart: Boolean = false,
+    val isSavingProxyIpv6: Boolean = false,
     val hasPendingWifi: Boolean = false,
     val requiresReload: Boolean = false,
     val error: String = ""
 ) {
-    val isSaving: Boolean get() = isSavingWifi || isSavingAutoStart
+    val isSaving: Boolean get() = isSavingWifi || isSavingAutoStart || isSavingProxyIpv6
 }

@@ -21,6 +21,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -35,8 +36,10 @@ class SettingsViewModelTest {
     private inner class Network {
         var wifi = WifiPolicySettings()
         var autoStart = true
+        var dns = """{"dns":{"final":"remote","rules":[{"rule_set":"direct","server":"local"}]}}"""
         var wifiRevision = 0
         var autoStartRevision = 10
+        var dnsRevision = 20
         val calls = CopyOnWriteArrayList<ApiTestRequest>()
         val writes get() = calls.count { it.method == "PUT" }
         val reads get() = calls.count { it.method == "GET" }
@@ -47,28 +50,46 @@ class SettingsViewModelTest {
             val client = ModuleApiClient(transport = TestApiTransport { args ->
                 calls += args
                 val target = args.target
-                assertTrue(target in setOf("module/wifi", "module/auto_start"))
-                val data = if (args.method == "GET") {
-                    beforeRead(target)
-                    val content = if (target == "module/wifi") Json.encodeToString(ModuleWifiConfig(wifi))
-                        else Json.encodeToString(ModuleAutoStartConfig(autoStart))
-                    val revision = if (target == "module/wifi") "wifi-$wifiRevision" else "auto-$autoStartRevision"
-                    JsonObject(mapOf("content" to JsonPrimitive(content), "revision" to JsonPrimitive(revision))).toString()
-                } else {
-                    assertEquals("/config", args.path)
-                    before(target)
-                    val content = args.text("content")
-                    assertEquals(setOf(target.substringAfter('/')), Json.parseToJsonElement(content).jsonObject.keys)
-                    val revision = if (target == "module/wifi") {
-                        if (args.text("revision") != "wifi-$wifiRevision") throw ModuleApiException("config.conflict", "conflict")
-                        wifi = Json.decodeFromString<ModuleWifiConfig>(content).wifi
-                        "wifi-${++wifiRevision}"
-                    } else {
-                        if (args.text("revision") != "auto-$autoStartRevision") throw ModuleApiException("config.conflict", "conflict")
-                        autoStart = Json.decodeFromString<ModuleAutoStartConfig>(content).enabled
-                        "auto-${++autoStartRevision}"
+                assertEquals("/config", args.path)
+                val data = when (args.method) {
+                    "GET" -> {
+                        beforeRead(target)
+                        val (content, revision) = when (target) {
+                            "module/wifi" -> Json.encodeToString(ModuleWifiConfig(wifi)) to "wifi-$wifiRevision"
+                            "module/auto_start" -> Json.encodeToString(ModuleAutoStartConfig(autoStart)) to "auto-$autoStartRevision"
+                            "singbox/dns" -> dns to "dns-$dnsRevision"
+                            else -> error("Unexpected config target: $target")
+                        }
+                        JsonObject(mapOf("content" to JsonPrimitive(content), "revision" to JsonPrimitive(revision))).toString()
                     }
-                    """{"revision":"$revision"}"""
+                    "PUT" -> {
+                        before(target)
+                        val content = args.text("content")
+                        val expectedRevision = when (target) {
+                            "module/wifi" -> "wifi-$wifiRevision"
+                            "module/auto_start" -> "auto-$autoStartRevision"
+                            "singbox/dns" -> "dns-$dnsRevision"
+                            else -> error("Unexpected config target: $target")
+                        }
+                        assertEquals(setOf(target.substringAfter('/')), Json.parseToJsonElement(content).jsonObject.keys)
+                        if (args.text("revision") != expectedRevision) throw ModuleApiException("config.conflict", "conflict")
+                        val revision = when (target) {
+                            "module/wifi" -> {
+                                wifi = Json.decodeFromString<ModuleWifiConfig>(content).wifi
+                                "wifi-${++wifiRevision}"
+                            }
+                            "module/auto_start" -> {
+                                autoStart = Json.decodeFromString<ModuleAutoStartConfig>(content).enabled
+                                "auto-${++autoStartRevision}"
+                            }
+                            else -> {
+                                dns = content
+                                "dns-${++dnsRevision}"
+                            }
+                        }
+                        """{"revision":"$revision"}"""
+                    }
+                    else -> error("Unexpected config method: ${args.method}")
                 }
                 apiSuccess(data)
             })
@@ -118,7 +139,7 @@ class SettingsViewModelTest {
         assertEquals("whitelist", network.wifi.mode)
         assertFalse(network.wifi.proxyOnNonWifi)
         assertTrue(network.autoStart)
-        assertEquals(2, network.reads)
+        assertEquals(3, network.reads)
         vm.setWifiSsidMode("off"); vm.setWifiSsidMode("whitelist")
         assertFalse(vm.state.value.hasPendingWifi)
         assertTrue(vm.flushWifi())
@@ -135,7 +156,7 @@ class SettingsViewModelTest {
         network.autoStart = false
         network.autoStartRevision++
         vm.refresh()
-        assertEquals(2, network.reads)
+        assertEquals(3, network.reads)
         assertFalse(vm.flushWifi())
         assertEquals(listOf("draft"), vm.state.value.wifi.ssids)
         assertEquals(listOf("remote"), network.wifi.blacklist)
@@ -246,10 +267,40 @@ class SettingsViewModelTest {
         assertTrue(vm.state.value.hasLoaded)
         assertFalse(vm.state.value.autoStartEnabled)
         assertEquals(1, network.writes)
-        assertEquals(2, network.reads)
+        assertEquals(3, network.reads)
         vm.setAutoStartEnabled(true); vm.saved()
         assertTrue(vm.state.value.autoStartEnabled)
         assertEquals(12, network.autoStartRevision)
+    }
+
+    @Test fun setBlockProxyIpv6PreservesDnsSettingsAndUsesLatestRevision() = runBlocking {
+        val network = Network()
+        val original = Json.parseToJsonElement(network.dns)
+        val originalDns = original.jsonObject.getValue("dns").jsonObject
+        val vm = network.viewModel(this)
+        vm.refresh(); vm.loaded()
+        assertTrue(vm.state.value.hasProxyIpv6Config)
+        assertFalse(vm.state.value.blockProxyIpv6)
+
+        vm.setBlockProxyIpv6(true); vm.saved()
+        assertTrue(vm.state.value.blockProxyIpv6)
+        val enabledDns = Json.parseToJsonElement(network.dns).jsonObject.getValue("dns").jsonObject
+        val rules = enabledDns.getValue("rules").jsonArray
+        assertEquals(Json.parseToJsonElement("""{
+            "type":"logical","mode":"and","rules":[{"query_type":"AAAA"},
+            {"clash_mode":"Direct","invert":true},{"rule_set":["direct"],"invert":true}],
+            "action":"predefined","rcode":"NOERROR"
+        }"""), rules.first())
+        assertEquals(originalDns.getValue("rules").jsonArray.toList(), rules.drop(1))
+        assertEquals(originalDns - "rules", enabledDns - "rules")
+
+        vm.setBlockProxyIpv6(false); vm.saved()
+        assertFalse(vm.state.value.blockProxyIpv6)
+        assertEquals(original, Json.parseToJsonElement(network.dns))
+        val updates = network.calls.filter { it.method == "PUT" }
+        assertEquals(listOf("singbox/dns", "singbox/dns"), updates.map { it.target })
+        assertEquals(listOf("dns-20", "dns-21"), updates.map { it.text("revision") })
+        assertEquals(3, network.reads)
     }
 
     @Test fun autoStartApplyPreservesDirtyWifiAndWifiRevision() = runBlocking {
@@ -265,7 +316,7 @@ class SettingsViewModelTest {
         assertEquals(11, network.autoStartRevision)
         assertTrue(vm.flushWifi())
         assertEquals(listOf("draft"), network.wifi.blacklist)
-        assertEquals(2, network.reads)
+        assertEquals(3, network.reads)
     }
 
     @Test fun wifiApplyDoesNotConflictWithOrOverwriteConcurrentAutoStartChange() = runBlocking {
@@ -316,7 +367,7 @@ class SettingsViewModelTest {
             assertFalse(vm.state.value.autoStartEnabled)
             assertTrue(vm.state.value.hasPendingWifi)
             assertTrue(network.wifi.blacklist.isEmpty())
-            assertEquals(2, network.reads)
+            assertEquals(3, network.reads)
             assertEquals(2, network.writes)
             assertTrue(vm.flushWifi())
             assertEquals(listOf("new"), network.wifi.blacklist)
@@ -335,7 +386,7 @@ class SettingsViewModelTest {
         assertEquals(listOf("draft"), vm.state.value.wifi.ssids)
         vm.setAutoStartEnabled(false); vm.refresh()
         assertEquals(1, network.writes)
-        assertEquals(2, network.reads)
+        assertEquals(3, network.reads)
         assertTrue(vm.flushWifi())
         assertEquals(listOf("draft"), network.wifi.blacklist)
         vm.refresh(); vm.loaded()

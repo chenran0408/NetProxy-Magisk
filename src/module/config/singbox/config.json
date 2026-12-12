@@ -104,6 +104,17 @@
       }
     ],
     "rules": [
+      {
+        "type": "logical",
+        "mode": "and",
+        "rules": [
+          { "query_type": "AAAA" },
+          { "clash_mode": "Direct", "invert": true },
+          { "rule_set": ["direct", "geosite/apple-cn", "geosite/cn"], "invert": true }
+        ],
+        "action": "predefined",
+        "rcode": "NOERROR"
+      },
       { "clash_mode": "Proxy", "action": "route", "server": "dns-proxy" },
       { "clash_mode": "Direct", "action": "route", "server": "dns-direct" },
       { "action": "evaluate", "server": "dns-proxy" },
