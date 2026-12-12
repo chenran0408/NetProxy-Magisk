@@ -34,7 +34,7 @@
     <string name="policy_subscription_groups_created">Grupos criados: %1$d</string>
     <string name="policy_subscription_groups_none">Nenhum novo grupo de assinatura para criar</string>
     <string name="policy_add_auto">Adicionar seleção automática</string>
-    <string name="policy_add_auto_summary">Seleciona nós com base na latência, sem recorrer ao modo direto</string>
+    <string name="policy_add_auto_summary">Adiciona um subgrupo que escolhe o nó pela latência. A conexão direta fica de fora.</string>
     <string name="policy_group_duplicate">Este nome já está em uso.</string>
     <string name="policy_group_members">Membros de saída</string>
     <string name="policy_group_all_providers">Usar todos os provedores</string>

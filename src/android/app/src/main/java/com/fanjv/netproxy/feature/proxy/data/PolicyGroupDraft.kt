@@ -56,16 +56,21 @@ internal data class PolicyGroupDocument(
         outbounds.indexOfFirst { it.text("tag") == tag }.also { require(it >= 0) }
     }
     private val original = index?.let(outbounds::get)
-    val initial = original?.let(PolicyGroupDraft::from) ?: PolicyGroupDraft()
+    val initial = original?.let(PolicyGroupDraft::from) ?: PolicyGroupDraft(addAuto = true)
     val typeChoices = when (initial.type) {
-        "selector", "urltest" -> listOf("selector", "urltest")
+        "selector", "urltest" -> listOf(initial.type)
         "loadbalance" -> listOf("selector", "urltest", "loadbalance")
         else -> emptyList()
     }
-    val canAddAuto: Boolean get() = originalTag == "Proxy" && initial.type == "selector" &&
-        (initial.outbounds.isNotEmpty() || initial.defaultMember.isNotBlank()) &&
-        AUTO_POLICY_TAG !in memberTags && AUTO_POLICY_TAG !in initial.outbounds &&
-        outbounds.any { it.text("tag") == "block" && it.text("type") == "block" }
+    val canAddAuto = initial.type == "selector" && outbounds.none {
+        it.text("type") == "urltest" && it.text("tag") in initial.outbounds
+    }
+
+    private fun autoTag(tag: String): String {
+        val base = if (tag == "Proxy") AUTO_POLICY_TAG else "$tag Auto"
+        if (base !in memberTags) return base
+        return generateSequence(2) { it + 1 }.map { "$base $it" }.first { it !in memberTags }
+    }
 
     fun updated(draft: PolicyGroupDraft): String {
         val tag = originalTag ?: draft.tag.trim()
@@ -95,13 +100,20 @@ internal data class PolicyGroupDocument(
                 if (value.isEmpty()) fields.remove(key) else fields[key] = JsonArray(value.map(::JsonPrimitive))
             }
         }
-        val members = if (draft.addAuto) (draft.outbounds + AUTO_POLICY_TAG).distinct() else draft.outbounds
+        val auto = if (draft.addAuto) autoTag(tag) else null
+        val members = when {
+            auto != null -> listOf(auto) + draft.outbounds
+            draft.type == "urltest" -> draft.outbounds.filterNot { it == "direct" }.ifEmpty { listOf("block") }
+            else -> draft.outbounds
+        }
         updateNames("outbounds", members, initial.outbounds)
         updateNames("providers", draft.providers, initial.providers)
         if (draft.useAll != initial.useAll) {
             if (draft.useAll) fields["use_all_providers"] = JsonPrimitive(true) else fields.remove("use_all_providers")
         }
-        if (draft.type == "selector") updateText("default", draft.defaultMember, initial.defaultMember)
+        if (draft.type == "selector") {
+            updateText("default", draft.defaultMember.ifBlank { auto.orEmpty() }, initial.defaultMember)
+        }
         if (draft.type == "urltest") {
             updateText("url", draft.testUrl, initial.testUrl)
             updateText("interval", draft.testInterval, initial.testInterval)
@@ -110,12 +122,14 @@ internal data class PolicyGroupDocument(
         updateText("exclude", draft.exclude, initial.exclude)
         val updated = outbounds.toMutableList()
         if (index == null) updated.add(JsonObject(fields)) else updated[index] = JsonObject(fields)
-        if (draft.addAuto) updated.add(JsonObject(mapOf(
-            "type" to JsonPrimitive("urltest"),
-            "tag" to JsonPrimitive(AUTO_POLICY_TAG),
-            "outbounds" to JsonArray(listOf(JsonPrimitive("block"))),
-            "use_all_providers" to JsonPrimitive(true),
-        )))
+        if (auto != null) {
+            val candidates = draft.outbounds.filterNot { it == "direct" || it == "block" || it == auto }
+            val child = fields.filterKeys { it in setOf("providers", "use_all_providers", "include", "exclude") }.toMutableMap()
+            child["type"] = JsonPrimitive("urltest")
+            child["tag"] = JsonPrimitive(auto)
+            child["outbounds"] = JsonArray(candidates.ifEmpty { listOf("block") }.map(::JsonPrimitive))
+            updated.add(JsonObject(child))
+        }
         return JsonObject(mapOf("outbounds" to JsonArray(updated))).toString()
     }
 }
@@ -128,7 +142,7 @@ internal fun parsePolicySection(content: String, key: String): List<JsonObject> 
 
 internal fun JsonObject.text(key: String): String = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
 
-private fun JsonObject.names(key: String): List<String> = when (val field = get(key)) {
+internal fun JsonObject.names(key: String): List<String> = when (val field = get(key)) {
     is JsonArray -> field.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
     is JsonPrimitive -> listOfNotNull(field.contentOrNull)
     else -> emptyList()

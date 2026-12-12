@@ -204,7 +204,7 @@ internal fun PolicyGroupEditorScreen(
                             }
                         })
                     }
-                    add(CardItem("type") {
+                    if (document.typeChoices.size > 1) add(CardItem("type") {
                         val types = document.typeChoices
                         OverlayDropdownPreference(
                             title = stringResource(R.string.policy_group_type),
@@ -326,7 +326,7 @@ internal fun PolicyGroupEditorScreen(
             kind = kind,
             selected = if (members) draft.outbounds else draft.providers,
             choices = if (members) {
-                document.memberTags.filter { it != (tag ?: draft.tag.trim()) }
+                document.memberTags.filterNot { it == (tag ?: draft.tag.trim()) || (draft.type == "urltest" && it == "direct") }
             } else document.providerChoices,
             onDismiss = { picker = null },
             onApply = { next ->

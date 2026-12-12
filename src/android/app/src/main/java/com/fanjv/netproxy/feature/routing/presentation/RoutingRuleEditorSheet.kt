@@ -73,17 +73,17 @@ internal fun missingAiGoogleDependencies(selectedPackages: List<String>): List<S
 internal fun RoutingRuleEditorSheet(
     state: RoutingRulesState,
     viewModel: RoutingRulesViewModel,
-    appNames: Map<String, String> = emptyMap(),
     onEditJson: (LocalRuleSet) -> Unit,
 ) {
     val editor = state.editor ?: return
     val requested = editor.identity
     val draft = state.draft
-    val identity = draft?.index?.let { RuleIdentity(draft.target, it) }
+    val identity = draft?.index?.let { RuleIdentity(draft.sourceTarget, it) }
     val field = draft?.field
     val file = (draft?.target ?: requested?.target)?.let(state.files::getValue)
-    val reviewingPlacement = draft?.target == LocalRuleSet.Policy && draft.index == null && file?.requiresReload == true
+    val reviewingPlacement = draft?.target == LocalRuleSet.Policy && draft.replacementIndex == null && file?.requiresReload == true
     val placementDocument = file?.document?.takeIf { draft != null && state.needsInsertion(draft) }
+    val appNames = state.appNames
     val listState = rememberLazyListState()
     var pickingApps by rememberSaveable { mutableStateOf(false) }
     var pickingPosition by rememberSaveable { mutableStateOf(false) }
@@ -108,7 +108,7 @@ internal fun RoutingRuleEditorSheet(
         title = stringResource(if (requested == null) R.string.routing_add else R.string.routing_edit),
         onDismissRequest = viewModel::closeEditor,
         allowDismiss = !state.isSaving,
-        onDismissFinished = viewModel::dismiss,
+        onDismissFinished = { viewModel.dismiss(editor.id) },
         startAction = {
             AppBarButton(onClick = viewModel::closeEditor, enabled = !state.isSaving) {
                 Icon(MiuixIcons.Symbol.Close1.toImageVector(), stringResource(R.string.common_cancel))
@@ -140,7 +140,7 @@ internal fun RoutingRuleEditorSheet(
                             Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                                 InfiniteProgressIndicator()
                             }
-                        } else if (file?.requiresReload == true) {
+                        } else if (file != null && (file.requiresReload || file.error.isNotEmpty())) {
                             RoutingError(file, state, reload, backToList = requested != null)
                             if (file.invalidDocument && requested != null) ArrowPreference(
                                 title = stringResource(R.string.routing_raw), onClick = { rawEdit(requested.target) },
@@ -243,55 +243,30 @@ internal fun RoutingRuleEditorSheet(
                         }
                     }, titleTopPadding = 8.dp)
                     groupedCardSection("action", { stringResource(R.string.routing_section_action) }, buildList {
-                        if (identity == null) {
-                            add(CardItem("target") {
-                                val quickSets = listOf(LocalRuleSet.Proxy, LocalRuleSet.Direct, LocalRuleSet.Block)
-                                val policyTargets = state.policyTargets
-                                val labels = quickSets.map { stringResource(it.title()) } + policyTargets
-                                val selectedIndex = if (draft.target == LocalRuleSet.Policy) {
-                                    val idx = policyTargets.indexOf(draft.policyTag)
-                                    if (idx >= 0) quickSets.size + idx else 0
-                                } else {
-                                    quickSets.indexOf(draft.target).coerceAtLeast(0)
-                                }
-                                AppDropdown(
-                                    title = stringResource(R.string.routing_type),
-                                    items = labels,
-                                    selectedIndex = selectedIndex,
-                                    enabled = !state.isSaving,
-                                    onSelectedIndexChange = { index ->
-                                        if (index < quickSets.size) {
-                                            viewModel.selectTarget(quickSets[index])
-                                        } else {
-                                            policyTargets.getOrNull(index - quickSets.size)?.let(viewModel::selectPolicyTarget)
-                                        }
-                                    },
-                                )
-                            })
-                        } else {
-                            add(CardItem("target") {
-                                BasicComponent(title = stringResource(R.string.routing_type), summary = stringResource(draft.target.title()))
-                            })
-                            if (draft.target == LocalRuleSet.Policy) add(CardItem("group") {
-                                when {
-                                    state.policyTargets.isEmpty() -> BasicComponent(
-                                        title = stringResource(R.string.routing_policy_group),
-                                        summary = stringResource(R.string.routing_policy_no_groups),
-                                    )
-                                    else -> {
-                                        val selected = state.policyTargets.indexOf(draft.policyTag)
-                                        AppDropdown(
-                                            title = stringResource(R.string.routing_policy_group),
-                                            items = listOf(draft.policyTag?.takeIf { selected < 0 }
-                                                ?: stringResource(R.string.routing_policy_choose)) + state.policyTargets,
-                                            selectedIndex = selected + 1,
-                                            enabled = enabled,
-                                            onSelectedIndexChange = { state.policyTargets.getOrNull(it - 1)?.let(viewModel::selectPolicy) },
-                                        )
+                        add(CardItem("target") {
+                            val quickSets = LocalRuleSet.shortcuts
+                            val policyTargets = state.policyTargets
+                            val labels = quickSets.map { stringResource(it.title()) } + policyTargets
+                            val selectedIndex = if (draft.target == LocalRuleSet.Policy) {
+                                val idx = policyTargets.indexOf(draft.policyTag)
+                                if (idx >= 0) quickSets.size + idx else -1
+                            } else {
+                                quickSets.indexOf(draft.target).coerceAtLeast(0)
+                            }
+                            AppDropdown(
+                                title = stringResource(R.string.routing_type),
+                                items = labels,
+                                selectedIndex = selectedIndex,
+                                enabled = !state.isSaving,
+                                onSelectedIndexChange = { index ->
+                    if (index in quickSets.indices) {
+                                        viewModel.selectTarget(quickSets[index])
+                                    } else {
+                                        policyTargets.getOrNull(index - quickSets.size)?.let(viewModel::selectPolicyTarget)
                                     }
-                                }
-                            })
-                        }
+                                },
+                            )
+                        })
                         if (placementDocument != null) add(CardItem("position") {
                             val position = draft.insertion
                             val anchor = position?.let(placementDocument.rules::getOrNull)

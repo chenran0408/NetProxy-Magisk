@@ -15,8 +15,10 @@ import com.fanjv.netproxy.feature.routing.presentation.RoutingRulesViewModel
 import com.fanjv.netproxy.feature.routing.presentation.groupedRules
 import com.fanjv.netproxy.feature.settings.data.ConfigRepository
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
@@ -44,13 +46,16 @@ class RoutingRulesViewModelTest {
         var readGate: CompletableDeferred<Unit>? = null
         var appsSnapshot = """{"users":[]}"""
         val entered = CompletableDeferred<Unit>()
-        val calls = mutableListOf<ApiTestRequest>()
+        val readsEntered = CompletableDeferred<Unit>()
+        private val readCount = AtomicInteger()
+        val calls = CopyOnWriteArrayList<ApiTestRequest>()
 
         override suspend fun respond(request: ApiTestRequest): ModuleHttpResponse {
             calls += request
             if (request.path == "/android/apps") return apiSuccess(appsSnapshot)
             val data = when (request.method) {
                 "GET" -> {
+                    if (readCount.incrementAndGet() == 5) readsEntered.complete(Unit)
                     readGate?.await()
                     (readErrors[request.target] ?: readError)?.let { throw it }
                     val saved = contents[request.target] ?: when (request.target) {
@@ -120,9 +125,29 @@ class RoutingRulesViewModelTest {
         vm.openEditor(identity, "old-revision")
         val state = vm.loaded()
         assertNull(state.draft)
+        assertEquals(true, state.editor?.visible)
         assertEquals("new-revision", state.file(identity.target).revision)
         vm.save()
         assertFalse(transport.calls.any { it.mutation })
+    }
+
+    @Test fun ruleSheetReadsAllFiveSnapshotsConcurrentlyAndPublishesDraftWithLoadedState() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val transport = Transport().apply { readGate = gate }
+        val vm = model(this, transport)
+        val identity = RuleIdentity(LocalRuleSet.Direct, 0)
+        vm.openEditor(identity, transport.revision)
+        try {
+            withTimeout(5_000) { transport.readsEntered.await() }
+            assertTrue(vm.state.value.isLoading)
+            assertNull(vm.state.value.draft)
+        } finally {
+            gate.complete(Unit)
+        }
+        val opened = vm.loaded()
+        assertEquals(identity.target, opened.draft?.target)
+        assertEquals(identity.index, opened.draft?.index)
+        assertEquals("example.com", opened.draft?.text)
     }
 
     @Test fun ruleSheetSavesMatchingRevisionAndCanOpenAnotherDraft() = runBlocking {
@@ -130,7 +155,7 @@ class RoutingRulesViewModelTest {
         val vm = model(this, transport)
         val identity = RuleIdentity(LocalRuleSet.Direct, 0)
         vm.openEditor(identity, transport.revision)
-        val opened = withTimeout(5_000) { vm.state.first { it.draft != null } }
+        val opened = vm.loaded()
         assertEquals(identity.index, opened.draft?.index)
         assertEquals(identity.target, opened.draft?.target)
         vm.updateDraft(RuleField.DomainSuffix, "saved.example")
@@ -140,7 +165,7 @@ class RoutingRulesViewModelTest {
             .rules.first().simpleRule()?.values?.single())
         vm.dismiss()
         vm.openEditor(identity, "saved-revision")
-        val reopened = withTimeout(5_000) { vm.state.first { it.draft != null } }
+        val reopened = vm.loaded()
         assertEquals("saved.example", reopened.draft?.text)
         assertEquals(1, transport.calls.count { it.mutation })
     }
@@ -192,7 +217,7 @@ class RoutingRulesViewModelTest {
         vm.selectTarget(LocalRuleSet.Policy)
         vm.selectPolicy("AI")
         vm.updateDraft(RuleField.PackageName, "com.example.notinstalled")
-        assertEquals(0, transport.calls.count { it.path == "/android/apps" })
+        assertEquals(1, transport.calls.count { it.path == "/android/apps" })
 
         val apps = vm.installedApps()
         assertEquals(listOf("com.android.chrome", "com.example.profile", "com.google.android.gms"), apps.map { it.packageName })
@@ -222,7 +247,8 @@ class RoutingRulesViewModelTest {
         val vm = model(this, transport)
         vm.refresh()
         val loaded = vm.loaded()
-        assertEquals(LocalRuleSet.entries.map { it.target } + "singbox/outbounds", transport.calls.map { it.target })
+        assertEquals((LocalRuleSet.entries.map { it.target } + "singbox/outbounds").sorted(),
+            transport.calls.filter { it.path == "/config" }.map { it.target }.sorted())
         assertEquals(LocalRuleSet.shortcuts.map { RuleIdentity(it, 0) }, loaded.rules)
         assertEquals(3, loaded.rules.distinct().size)
         assertTrue(loaded.hasDocuments)
@@ -235,7 +261,7 @@ class RoutingRulesViewModelTest {
         vm.add()
         LocalRuleSet.entries.forEach(vm::selectTarget)
         vm.dismiss()
-        assertEquals(5, transport.calls.size)
+        assertEquals(5, transport.calls.count { it.path == "/config" })
     }
 
     @Test fun newDraftSelectsAnyTargetWithoutReadingAndSavesOnlyThatFile() = runBlocking {
@@ -267,7 +293,7 @@ class RoutingRulesViewModelTest {
             }
         }
         assertEquals(3, transport.calls.count { it.method == "PUT" })
-        assertFalse(transport.calls.any { it.path != "/config" })
+        assertTrue(transport.calls.filter { it.mutation }.all { it.path == "/config" })
     }
 
     @Test fun editingAndDeletingUseFileIdentityAndCannotMoveExistingRules() = runBlocking {
@@ -282,6 +308,8 @@ class RoutingRulesViewModelTest {
         vm.edit(direct)
         assertEquals("example.com", vm.state.value.draft!!.text)
         vm.selectTarget(LocalRuleSet.Block)
+        assertEquals(LocalRuleSet.Block, vm.state.value.draft!!.target)
+        vm.selectTarget(LocalRuleSet.Direct)
         assertEquals(LocalRuleSet.Direct, vm.state.value.draft!!.target)
         vm.updateDraft(RuleField.Domain, "direct.example")
         vm.save()
@@ -393,7 +421,29 @@ class RoutingRulesViewModelTest {
         val loaded = vm.loaded()
         assertEquals("external-revision", loaded.file(LocalRuleSet.Block).revision)
         assertEquals(LocalRuleDocument.parse(external), loaded.file(LocalRuleSet.Block).document)
-        assertEquals(10, transport.calls.size)
+        assertEquals(10, transport.calls.count { it.path == "/config" })
+    }
+
+    @Test fun referencedUrlTestsAreOnlyShownForTheirExistingRule() = runBlocking {
+        val transport = Transport()
+        transport.contents["singbox/outbounds"] = """{"outbounds":[
+            {"type":"urltest","tag":"Auto"},{"type":"selector","tag":"Proxy","outbounds":["Auto","AI"]},
+            {"type":"selector","tag":"AI","outbounds":"AI Auto"},{"type":"urltest","tag":"AI Auto"},
+            {"type":"urltest","tag":"Standalone"}]}"""
+        transport.contents[LocalRuleSet.Policy.target] = """{"route":{"rules":[{"type":"default","action":"route","domain_suffix":"example.com","outbound":"Auto"}]}}"""
+        val vm = model(this, transport)
+        vm.refresh()
+        val loaded = vm.loaded()
+        val visible = listOf("Proxy", "AI", "Standalone")
+        assertEquals(visible, loaded.policyTargets)
+        val identity = loaded.rules.single { it.target == LocalRuleSet.Policy }
+        vm.edit(identity)
+        assertEquals(listOf("Auto") + visible, vm.state.value.policyTargets)
+        vm.updateDraft(RuleField.DomainSuffix, "changed.example")
+        vm.save()
+        val saved = vm.saved()
+        assertEquals("Auto", saved.file(LocalRuleSet.Policy).document!!.rules.single().policyRule()?.first)
+        assertEquals(visible, saved.policyTargets)
     }
 
     @Test fun groupRuleUsesNativeRouteRevisionAndCanBeEditedAndDeleted() = runBlocking {
@@ -621,7 +671,7 @@ class RoutingRulesViewModelTest {
             assertEquals(LocalRuleSet.Direct, vm.state.value.draft!!.target)
             assertEquals("new.example", vm.state.value.draft!!.text)
             assertEquals(1, transport.calls.count { it.method == "PUT" })
-            assertEquals(5, transport.calls.count { it.method == "GET" })
+            assertEquals(5, transport.calls.count { it.method == "GET" && it.path == "/config" })
         } finally {
             transport.gate!!.countDown()
         }
@@ -733,5 +783,39 @@ class RoutingRulesViewModelTest {
         assertNull(vm.state.value.draft)
         vm.requestDelete(RuleIdentity(LocalRuleSet.Direct, 0))
         assertNull(vm.state.value.deleting)
+    }
+
+    @Test fun editorCanReopenAfterCloseWithoutDismissAndIgnoresStaleDismiss() = runBlocking {
+        val transport = Transport()
+        val vm = model(this, transport)
+        vm.refresh()
+        val loaded = vm.loaded()
+        val proxyRevision = loaded.file(LocalRuleSet.Proxy).revision
+        val directRevision = loaded.file(LocalRuleSet.Direct).revision
+
+        vm.openEditor(RuleIdentity(LocalRuleSet.Proxy, 0), proxyRevision)
+        val first = vm.loaded()
+        val firstEditorId = first.editor!!.id
+        assertTrue(first.editor!!.visible)
+        assertEquals(LocalRuleSet.Proxy, first.draft?.target)
+
+        vm.closeEditor()
+        assertFalse(vm.state.value.editor!!.visible)
+
+        // Second open must succeed even if onDismissFinished never fired.
+        vm.openEditor(RuleIdentity(LocalRuleSet.Direct, 0), directRevision)
+        val second = vm.loaded()
+        assertTrue(second.editor!!.visible)
+        assertEquals(LocalRuleSet.Direct, second.draft?.target)
+
+        // Stale dismiss from the first sheet must not close the second sheet.
+        vm.dismiss(firstEditorId)
+        assertTrue(vm.state.value.editor!!.visible)
+        assertEquals(LocalRuleSet.Direct, vm.state.value.draft?.target)
+
+        // Matching dismiss clears the active editor.
+        vm.dismiss(second.editor!!.id)
+        assertNull(vm.state.value.editor)
+        assertNull(vm.state.value.draft)
     }
 }

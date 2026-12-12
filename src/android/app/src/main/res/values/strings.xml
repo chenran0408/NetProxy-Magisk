@@ -33,8 +33,8 @@
     <string name="policy_subscription_group_suffix">Subscription</string>
     <string name="policy_subscription_groups_created">Policy groups created: %1$d</string>
     <string name="policy_subscription_groups_none">No new subscription groups to create</string>
-    <string name="policy_add_auto">Add auto select</string>
-    <string name="policy_add_auto_summary">Selects nodes based on latency without falling back to direct</string>
+    <string name="policy_add_auto">Include automatic selection</string>
+    <string name="policy_add_auto_summary">Adds a subgroup that selects a node by latency. Direct connections are excluded.</string>
     <string name="policy_group_duplicate">This name is already used.</string>
     <string name="policy_group_members">Outbound members</string>
     <string name="policy_group_all_providers">Use all providers</string>

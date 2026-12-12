@@ -48,6 +48,13 @@ import top.yukonga.miuix.kmp.preference.CheckboxLocation
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+internal fun sortRoutingPickerApps(apps: List<AppInfoModel>, selected: Set<String>): List<AppInfoModel> =
+    apps.sortedWith(
+        compareByDescending<AppInfoModel> { it.packageName in selected }
+            .thenBy(String.CASE_INSENSITIVE_ORDER, AppInfoModel::label)
+            .thenBy(AppInfoModel::packageName),
+    )
+
 @Composable
 internal fun RoutingAppPicker(
     initialText: String,
@@ -81,6 +88,7 @@ internal fun RoutingAppPicker(
             it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
         }
     }
+    val displayedApps = remember(matches, selected) { sortRoutingPickerApps(matches, selected) }
     LaunchedEffect(query) { listState.scrollToItem(0) }
     LaunchedEffect(listState, lifecycle, icons) {
         snapshotFlow {
@@ -121,7 +129,7 @@ internal fun RoutingAppPicker(
                     Text(stringResource(label), Modifier.padding(vertical = 12.dp),
                         style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 }
-                else -> items(matches, key = AppInfoModel::packageName, contentType = { "app" }) { app ->
+                else -> items(displayedApps, key = AppInfoModel::packageName, contentType = { "app" }) { app ->
                     CheckboxPreference(
                         title = app.label,
                         summary = app.packageName.takeUnless { it == app.label },

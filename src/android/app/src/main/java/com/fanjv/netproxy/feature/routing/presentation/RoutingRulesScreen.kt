@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -33,7 +32,6 @@ import com.fanjv.netproxy.feature.routing.model.policyRule
 import com.fanjv.netproxy.feature.routing.model.simpleRule
 import com.fanjv.netproxy.navigation.LocalNavigator
 import com.fanjv.netproxy.navigation.Route
-import kotlinx.coroutines.CancellationException
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -68,7 +66,6 @@ internal fun RoutingRulesScreen(onBack: () -> Unit, viewModel: RoutingRulesViewM
     val navigator = LocalNavigator.current
     val allGroups = remember(state.files) { state.groupedRules() }
     val allEntries = remember(allGroups) { allGroups.values.flatten() }
-    val hasAppRules = RuleSection.Apps in allGroups
     val customOrder = state.files.getValue(LocalRuleSet.Policy).document?.let { it.automaticPolicyInsertion == null } == true
     val filterOptions = remember(allEntries) {
         buildList {
@@ -88,17 +85,6 @@ internal fun RoutingRulesScreen(onBack: () -> Unit, viewModel: RoutingRulesViewM
                 else entry.identity.target.tag == activeFilter.removePrefix("set:")
             }
         }.filterValues { it.isNotEmpty() }
-    }
-    val appNames by produceState(emptyMap<String, String>(), viewModel, hasAppRules) {
-        value = if (hasAppRules) {
-            try {
-                viewModel.installedApps().associate { it.packageName to it.label }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                emptyMap()
-            }
-        } else emptyMap()
     }
     LifecycleResumeEffect(viewModel) {
         viewModel.refresh()
@@ -167,7 +153,7 @@ internal fun RoutingRulesScreen(onBack: () -> Unit, viewModel: RoutingRulesViewM
                 CardItem("${target.tag}:$index") {
                     val match = entry.match
                     val value = match?.values?.first()
-                    val appName = if (match?.field == RuleField.PackageName) value?.let(appNames::get) else null
+                    val appName = if (match?.field == RuleField.PackageName) value?.let(state.appNames::get) else null
                     ArrowPreference(
                         title = (appName ?: value)?.take(100) ?: stringResource(R.string.routing_advanced),
                         summary = listOfNotNull(
@@ -175,7 +161,7 @@ internal fun RoutingRulesScreen(onBack: () -> Unit, viewModel: RoutingRulesViewM
                             if (section != RuleSection.Apps) match?.field?.let { stringResource(it.title()) } else value?.takeIf { appName != null && appName != it },
                             match?.values?.size?.takeIf { it > 1 }?.let { stringResource(R.string.routing_values_count, it) },
                         ).joinToString(" · "),
-                        enabled = state.editable(target),
+                        enabled = state.canOpen(target),
                         onClick = { viewModel.openEditor(entry.identity, state.files.getValue(target).revision) },
                     )
                 }
@@ -190,5 +176,5 @@ internal fun RoutingRulesScreen(onBack: () -> Unit, viewModel: RoutingRulesViewM
             if (items.isNotEmpty()) groupedCardSection(section.name, { stringResource(section.title) }, items)
         }
     }
-    RoutingRuleEditorSheet(state, viewModel, appNames = appNames, onEditJson = { navigator.push(Route.JsonEdit(it.target)) })
+    RoutingRuleEditorSheet(state, viewModel, onEditJson = { navigator.push(Route.JsonEdit(it.target)) })
 }

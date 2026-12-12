@@ -8,6 +8,7 @@ import com.fanjv.netproxy.feature.apps.data.AppIconCache
 import com.fanjv.netproxy.feature.apps.data.AppPackageRepository
 import com.fanjv.netproxy.feature.apps.presentation.AppInfoModel
 import com.fanjv.netproxy.feature.proxy.data.editablePolicyTypes
+import com.fanjv.netproxy.feature.proxy.data.names
 import com.fanjv.netproxy.feature.proxy.data.parsePolicySection
 import com.fanjv.netproxy.feature.proxy.data.text
 import com.fanjv.netproxy.feature.routing.model.LocalRuleDocument
@@ -20,7 +21,12 @@ import com.fanjv.netproxy.feature.settings.data.ConfigRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -29,7 +35,7 @@ import kotlinx.coroutines.withContext
 
 internal data class RuleIdentity(val target: LocalRuleSet, val index: Int)
 
-internal data class RuleEditor(val identity: RuleIdentity?, val visible: Boolean = true)
+internal data class RuleEditor(val identity: RuleIdentity?, val visible: Boolean = true, val id: Long = 0L)
 
 internal data class RuleDraft(
     val target: LocalRuleSet,
@@ -39,7 +45,10 @@ internal data class RuleDraft(
     val policyTag: String? = null,
     val insertion: Int? = null,
     val reviewInsertion: Boolean = false,
-)
+    val sourceTarget: LocalRuleSet = target,
+) {
+    val replacementIndex: Int? get() = index.takeIf { target == sourceTarget }
+}
 
 internal data class RuleFileState(
     val document: LocalRuleDocument? = null,
@@ -56,9 +65,17 @@ internal data class RoutingRulesState(
     val draft: RuleDraft? = null,
     val deleting: RuleIdentity? = null,
     val inputError: RuleInputError? = null,
-    val policyTargets: List<String> = emptyList(),
+    val policyGroups: Map<String, Boolean> = emptyMap(),
     val editor: RuleEditor? = null,
+    val appNames: Map<String, String> = emptyMap(),
 ) {
+    val policyTargets: List<String> get() {
+        val original = draft?.takeIf { it.sourceTarget == LocalRuleSet.Policy }?.index?.let { index ->
+            files[LocalRuleSet.Policy]?.document?.rules?.getOrNull(index)?.policyRule()?.first
+        }
+        return policyGroups.filter { (tag, subgroup) -> !subgroup || tag == original }.keys.toList()
+    }
+
     val rules: List<RuleIdentity> get() = LocalRuleSet.entries.flatMap { target ->
         files.getValue(target).document?.editableIndices?.map { RuleIdentity(target, it) }.orEmpty()
     }
@@ -69,10 +86,11 @@ internal data class RoutingRulesState(
     fun canAddTo(target: LocalRuleSet): Boolean = editable(target) && (target != LocalRuleSet.Policy ||
         policyTargets.isNotEmpty())
 
-    fun canSave(draft: RuleDraft): Boolean = editable(draft.target) && (draft.target != LocalRuleSet.Policy ||
-        (draft.policyTag in policyTargets && (draft.index != null || policyInsertion(draft) != null)))
+    fun canSave(draft: RuleDraft): Boolean = editable(draft.target) &&
+        (draft.index == null || editable(draft.sourceTarget)) && (draft.target != LocalRuleSet.Policy ||
+        (draft.policyTag in policyTargets && (draft.replacementIndex != null || policyInsertion(draft) != null)))
 
-    fun needsInsertion(draft: RuleDraft): Boolean = draft.target == LocalRuleSet.Policy && draft.index == null &&
+    fun needsInsertion(draft: RuleDraft): Boolean = draft.target == LocalRuleSet.Policy && draft.replacementIndex == null &&
         (draft.reviewInsertion || files.getValue(draft.target).document?.automaticPolicyInsertion == null)
 
     fun policyInsertion(draft: RuleDraft): Int? {
@@ -81,12 +99,14 @@ internal data class RoutingRulesState(
         else document.automaticPolicyInsertion
     }
 
-    fun showPageError(target: LocalRuleSet): Boolean = target != draft?.target && target != deleting?.target &&
+    fun showPageError(target: LocalRuleSet): Boolean = target != draft?.target && target != draft?.sourceTarget && target != deleting?.target &&
         files.getValue(target).let { it.error.isNotEmpty() || it.requiresReload }
 
-    fun editable(target: LocalRuleSet): Boolean = files.getValue(target).let {
-        it.document != null && !isLoading && !isSaving && !it.requiresReload
+    fun canOpen(target: LocalRuleSet): Boolean = files.getValue(target).let {
+        it.document != null && !isSaving && !it.requiresReload
     }
+
+    fun editable(target: LocalRuleSet): Boolean = !isLoading && canOpen(target)
 
     fun withFile(target: LocalRuleSet, file: RuleFileState): RoutingRulesState = copy(files = files + (target to file))
 }
@@ -98,6 +118,8 @@ internal class RoutingRulesViewModel(
 ) : ViewModel(scope) {
     private val mutableState = MutableStateFlow(RoutingRulesState())
     val state = mutableState.asStateFlow()
+    private var nextEditorId = 0L
+    private var refreshJob: Job? = null
 
     suspend fun installedApps(): List<AppInfoModel> {
         val snapshot = packages.snapshot()
@@ -119,7 +141,8 @@ internal class RoutingRulesViewModel(
     fun selectTarget(target: LocalRuleSet) {
         val current = state.value
         val draft = current.draft ?: return
-        if (draft.index != null || current.isLoading || current.isSaving) return
+        if (draft.field == null || current.isLoading || current.isSaving || target == draft.target ||
+            (draft.index != null && !current.editable(draft.sourceTarget))) return
         mutableState.update {
             it.copy(draft = draft.copy(target = target, policyTag = null, insertion = null, reviewInsertion = false))
         }
@@ -135,7 +158,8 @@ internal class RoutingRulesViewModel(
     fun selectPolicyTarget(tag: String) {
         val current = state.value
         val draft = current.draft ?: return
-        if (draft.index != null || current.isLoading || current.isSaving || tag !in current.policyTargets) return
+        if (draft.field == null || current.isLoading || current.isSaving || tag !in current.policyTargets) return
+        if (draft.target == LocalRuleSet.Policy && tag == draft.policyTag) return
         mutableState.update {
             it.copy(draft = draft.copy(target = LocalRuleSet.Policy, policyTag = tag, insertion = null, reviewInsertion = false))
         }
@@ -155,7 +179,7 @@ internal class RoutingRulesViewModel(
         val draft = current.draft ?: return
         val target = LocalRuleSet.Policy
         val file = current.files.getValue(target)
-        if (draft.target != target || draft.index != null || !file.requiresReload ||
+        if (draft.target != target || draft.replacementIndex != null || !file.requiresReload ||
             current.isLoading || current.isSaving) return
         mutableState.update {
             it.copy(isLoading = true, draft = draft.copy(insertion = null, reviewInsertion = true))
@@ -164,7 +188,7 @@ internal class RoutingRulesViewModel(
             try {
                 val updated = readFile(target, file)
                 val targets = readPolicyTargets()
-                mutableState.update { it.copy(policyTargets = targets).withFile(target, updated) }
+                mutableState.update { it.copy(policyGroups = targets).withFile(target, updated) }
             } finally {
                 mutableState.update { it.copy(isLoading = false) }
             }
@@ -173,36 +197,55 @@ internal class RoutingRulesViewModel(
 
     fun openEditor(identity: RuleIdentity?, revision: String?, discardDraft: Boolean = false) {
         val current = state.value
-        if (current.isLoading || current.isSaving || (!discardDraft && current.editor != null)) return
-        val editor = RuleEditor(identity)
-        mutableState.update { it.copy(editor = editor) }
-        refresh(discardDraft) {
-            if (state.value.editor != editor) return@refresh
-            if (identity == null) add()
-            else if (revision != null && state.value.files.getValue(identity.target).revision == revision) edit(identity)
+        if (!discardDraft && current.editor?.visible == true) return
+        if (current.isSaving) return
+        val replacingHidden = current.editor != null && !current.editor.visible
+        if (current.isLoading && refreshJob?.isActive == true) {
+            refreshJob?.cancel()
+            mutableState.update { it.copy(isLoading = false) }
         }
+        refresh(discardDraft || replacingHidden, RuleEditor(identity, id = ++nextEditorId), revision)
     }
 
     fun refresh(discardDraft: Boolean = false) {
-        if (state.value.editor == null || discardDraft) refresh(discardDraft, onLoaded = {})
+        if (state.value.editor == null || discardDraft) refresh(discardDraft, editor = null)
     }
 
-    private fun refresh(discardDraft: Boolean, onLoaded: () -> Unit) {
+    private fun refresh(discardDraft: Boolean, editor: RuleEditor?, revision: String? = null) {
         val current = state.value
         if (current.isLoading || current.isSaving || (!discardDraft && (current.draft != null || current.deleting != null))) return
-        mutableState.update { it.copy(isLoading = true, draft = null, deleting = null, inputError = null) }
-        viewModelScope.launch {
-            try {
-                val files = LocalRuleSet.entries.associateWith { target ->
-                    readFile(target, current.files.getValue(target))
-                }
-                val policyTargets = readPolicyTargets()
-                mutableState.update { it.copy(files = files, policyTargets = policyTargets) }
-            } finally {
-                mutableState.update { it.copy(isLoading = false) }
-            }
-            onLoaded()
+        mutableState.update {
+            it.copy(isLoading = true, draft = null, deleting = null, inputError = null, editor = editor ?: it.editor)
         }
+        refreshJob = viewModelScope.launch {
+            val (files, policyGroups, appNames) = coroutineScope {
+                val names = async { current.appNames.ifEmpty { readAppNames() } }
+                val groups = async { readPolicyTargets() }
+                val files = LocalRuleSet.entries.map { target ->
+                    async { target to readFile(target, current.files.getValue(target)) }
+                }
+                Triple(files.awaitAll().toMap(), groups.await(), names.await())
+            }
+            ensureActive()
+            mutableState.update {
+                val loaded = it.copy(files = files, policyGroups = policyGroups, appNames = appNames, isLoading = false)
+                if (editor == null || loaded.editor !== editor) return@update loaded
+                val identity = editor.identity
+                when {
+                    identity == null -> loaded.withNewDraft()
+                    revision != null && files.getValue(identity.target).revision == revision ->
+                        loaded.withRuleDraft(identity)
+                    else -> loaded
+                }
+            }
+        }
+    }
+
+    private suspend fun readAppNames(): Map<String, String> = try {
+        installedApps().associate { it.packageName to it.label }
+    } catch (error: Exception) {
+        if (error is CancellationException) throw error
+        emptyMap()
     }
 
     private suspend fun readFile(target: LocalRuleSet, fallback: RuleFileState): RuleFileState = try {
@@ -222,34 +265,42 @@ internal class RoutingRulesViewModel(
         fallback.copy(requiresReload = true, error = error.userMessage())
     }
 
-    private suspend fun readPolicyTargets(): List<String> = try {
-        parsePolicySection(repository.read("singbox/outbounds"), "outbounds").mapNotNull { outbound ->
-            outbound.text("tag").takeIf { it.isNotBlank() && outbound.text("type") in editablePolicyTypes }
-        }.distinct()
+    private suspend fun readPolicyTargets(): Map<String, Boolean> = try {
+        val groups = parsePolicySection(repository.read("singbox/outbounds"), "outbounds")
+        val members = groups.filter { it.text("type") == "selector" }.flatMapTo(mutableSetOf()) { it.names("outbounds") }
+        groups.filter { it.text("tag").isNotBlank() && it.text("type") in editablePolicyTypes }
+            .associate { it.text("tag") to (it.text("type") == "urltest" && it.text("tag") in members) }
     } catch (error: Exception) {
         if (error is CancellationException) throw error
-        emptyList()
+        emptyMap()
     }
 
     fun add() {
-        val current = state.value
-        if (current.draft != null || current.deleting != null) return
-        val target = LocalRuleSet.entries.firstOrNull { current.canAddTo(it) } ?: return
-        mutableState.update { it.copy(draft = RuleDraft(target), inputError = null)
-            .withFile(target, it.files.getValue(target).copy(error = "")) }
+        mutableState.update { it.withNewDraft() }
     }
 
     fun edit(identity: RuleIdentity) {
-        val current = state.value
-        if (!current.editable(identity.target) || current.draft != null || current.deleting != null) return
-        val document = current.files.getValue(identity.target).document!!
-        if (identity.index !in document.editableIndices) return
+        mutableState.update { it.withRuleDraft(identity) }
+    }
+
+    private fun RoutingRulesState.withNewDraft(): RoutingRulesState {
+        if (draft != null || deleting != null) return this
+        val target = LocalRuleSet.entries.firstOrNull(::canAddTo) ?: return this
+        return copy(draft = RuleDraft(target), inputError = null)
+            .withFile(target, files.getValue(target).copy(error = ""))
+    }
+
+    private fun RoutingRulesState.withRuleDraft(identity: RuleIdentity): RoutingRulesState {
+        if (!editable(identity.target) || draft != null || deleting != null) return this
+        val file = files.getValue(identity.target)
+        val document = file.document!!
+        if (identity.index !in document.editableIndices) return this
         val rule = document.rules[identity.index]
         val policy = if (identity.target == LocalRuleSet.Policy) rule.policyRule() else null
         val simple = policy?.second ?: rule.simpleRule()
-        mutableState.update { it.copy(draft = RuleDraft(identity.target, identity.index, simple?.field,
+        return copy(draft = RuleDraft(identity.target, identity.index, simple?.field,
             simple?.values?.joinToString("\n").orEmpty(), policy?.first), inputError = null)
-            .withFile(identity.target, it.files.getValue(identity.target).copy(error = "")) }
+            .withFile(identity.target, file.copy(error = ""))
     }
 
     fun updateDraft(field: RuleField, text: String) {
@@ -267,7 +318,7 @@ internal class RoutingRulesViewModel(
         val current = state.value
         if (!current.editable(identity.target) || identity.index !in current.files.getValue(identity.target).document!!.editableIndices) return
         mutableState.update { it.copy(
-            draft = it.draft?.takeIf { draft -> draft.target == identity.target && draft.index == identity.index },
+            draft = it.draft?.takeIf { draft -> draft.sourceTarget == identity.target && draft.index == identity.index },
             deleting = identity, inputError = null,
         )
             .withFile(identity.target, it.files.getValue(identity.target).copy(error = "")) }
@@ -283,9 +334,10 @@ internal class RoutingRulesViewModel(
         }
     }
 
-    fun dismiss() {
-        if (!state.value.isSaving) mutableState.update {
-            it.copy(editor = null, draft = null, deleting = null, inputError = null)
+    fun dismiss(editorId: Long? = null) {
+        if (!state.value.isSaving) mutableState.update { current ->
+            if (editorId != null && current.editor?.id != editorId) current
+            else current.copy(editor = null, draft = null, deleting = null, inputError = null)
         }
     }
 
@@ -301,8 +353,10 @@ internal class RoutingRulesViewModel(
         }
         val rule = if (draft.target == LocalRuleSet.Policy) field.policyRule(draft.text, requireNotNull(draft.policyTag))
             else field.rule(draft.text)
-        val insertion = if (draft.target == LocalRuleSet.Policy && draft.index == null) current.policyInsertion(draft) else null
-        apply(draft.target, current.files.getValue(draft.target).document!!.replace(draft.index, rule, insertion))
+        val insertion = if (draft.target == LocalRuleSet.Policy && draft.replacementIndex == null) current.policyInsertion(draft) else null
+        val source = draft.index?.takeIf { draft.target != draft.sourceTarget }?.let { RuleIdentity(draft.sourceTarget, it) }
+        val document = current.files.getValue(draft.target).document!!.replace(draft.replacementIndex, rule, insertion)
+        apply(draft.target, document, source)
     }
 
     fun delete() {
@@ -312,19 +366,18 @@ internal class RoutingRulesViewModel(
         apply(identity.target, current.files.getValue(identity.target).document!!.remove(identity.index))
     }
 
-    private fun apply(target: LocalRuleSet, document: LocalRuleDocument) {
+    private suspend fun writeFile(target: LocalRuleSet, document: LocalRuleDocument, revision: String): RuleFileState {
+        val content = withContext(Dispatchers.Default) { document.content() }
+        return RuleFileState(document, repository.apply(target.target, content, revision))
+    }
+
+    private fun apply(target: LocalRuleSet, document: LocalRuleDocument, source: RuleIdentity? = null) {
         val current = state.value
         val file = current.files.getValue(target)
         mutableState.update { it.copy(isSaving = true).withFile(target, file.copy(error = "")) }
         viewModelScope.launch {
-            try {
-                val content = withContext(Dispatchers.Default) { document.content() }
-                val revision = repository.apply(target.target, content, file.revision)
-                mutableState.update { it.copy(
-                    isSaving = false, draft = if (it.editor != null) it.draft else null, deleting = null,
-                    inputError = null, editor = it.editor?.copy(visible = false),
-                )
-                    .withFile(target, RuleFileState(document, revision)) }
+            val destination = try {
+                writeFile(target, document, file.revision)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 val unchanged = if ((error as? ModuleApiException)?.resultCode == "config.conflict") false else try {
@@ -335,6 +388,34 @@ internal class RoutingRulesViewModel(
                 }
                 // 仅确认原 revision 未变化时允许修正草稿重试，不拿新 revision 覆盖旧快照。
                 mutableState.update { it.copy(isSaving = false).withFile(target, file.copy(requiresReload = !unchanged, error = error.userMessage())) }
+                return@launch
+            }
+            val sourceUpdated = if (source != null) {
+                val original = current.files.getValue(source.target)
+                try {
+                    writeFile(source.target, original.document!!.remove(source.index), original.revision)
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    val (freshDestination, freshSource) = coroutineScope {
+                        val destinationRead = async { readFile(target, destination) }
+                        val sourceRead = async { readFile(source.target, original) }
+                        destinationRead.await() to sourceRead.await()
+                    }
+                    // The destination has been written. Retrying the old draft could insert a duplicate.
+                    mutableState.update {
+                        it.copy(isSaving = false, draft = null, inputError = null)
+                            .withFile(target, freshDestination)
+                            .withFile(source.target, freshSource.copy(error = error.userMessage()))
+                    }
+                    return@launch
+                }
+            } else null
+            mutableState.update {
+                val saved = it.copy(
+                    isSaving = false, draft = if (it.editor != null) it.draft else null, deleting = null,
+                    inputError = null, editor = it.editor?.copy(visible = false),
+                ).withFile(target, destination)
+                if (source != null && sourceUpdated != null) saved.withFile(source.target, sourceUpdated) else saved
             }
         }
     }

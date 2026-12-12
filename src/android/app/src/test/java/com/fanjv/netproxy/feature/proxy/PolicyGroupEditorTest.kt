@@ -64,14 +64,29 @@ class PolicyGroupEditorTest {
         assertEquals(original[2], updated[2])
         assertEquals(original[1]["default"], updated[1]["default"])
         assertEquals(original[1]["interrupt_exist_connections"], updated[1]["interrupt_exist_connections"])
-        assertEquals(JsonArray(listOf(JsonPrimitive("direct"), JsonPrimitive("Auto"))), updated[1]["outbounds"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("Auto"), JsonPrimitive("direct"))), updated[1]["outbounds"])
         assertEquals(parsePolicySection(
-            """{"outbounds":[{"type":"urltest","tag":"Auto","outbounds":["block"],"use_all_providers":true}]}""",
+            """{"outbounds":[{"type":"urltest","tag":"Auto","outbounds":["block"]}]}""",
             "outbounds",
         ).single(), updated.last())
         assertFalse(PolicyGroupDocument(updated, "r2", "Proxy", tags + "Auto", emptyList()).canAddAuto)
-        assertFalse(PolicyGroupDocument(original, "r1", "Proxy", tags + "Auto", emptyList()).canAddAuto)
-        assertFalse(PolicyGroupDocument(original.take(2), "r1", "Proxy", tags.take(2), emptyList()).canAddAuto)
+    }
+
+    @Test fun autoUsesUniqueTagAndInheritsSourcesAndFilters() {
+        val document = PolicyGroupDocument(emptyList(), "r1", null, listOf("HK Auto", "HK Auto 2"), emptyList())
+        val draft = document.initial.copy(tag = "HK", outbounds = listOf("direct", "block", "Node"),
+            useAll = true, providers = listOf("Local"), include = "HK", exclude = "US")
+        val groups = parsePolicySection(document.updated(draft), "outbounds")
+        assertEquals("HK Auto 3", groups.first().text("default"))
+        assertEquals("HK Auto 3", groups.last().text("tag"))
+        assertEquals(JsonArray(listOf(JsonPrimitive("Node"))), groups.last()["outbounds"])
+        for (key in listOf("use_all_providers", "providers", "include", "exclude")) {
+            assertEquals(groups.first().getValue(key), groups.last().getValue(key))
+        }
+        val manual = parsePolicySection(document.updated(draft.copy(addAuto = false)), "outbounds").single()
+        val edit = PolicyGroupDocument(listOf(manual), "r2", "HK", listOf("HK"), emptyList())
+        assertTrue(edit.canAddAuto)
+        assertFalse(edit.initial.addAuto)
     }
 
     @Test fun updatesOnlyTheTargetGroupAndPreservesNativeFields() {
@@ -96,9 +111,13 @@ class PolicyGroupEditorTest {
                 writes++
                 request.assertConfig("PUT", "singbox/outbounds", "r1")
                 val groups = parsePolicySection(request.text("content"), "outbounds")
-                assertEquals(JsonPrimitive("Auto"), groups.last()["tag"])
+                val selector = groups[groups.lastIndex - 1]
+                assertEquals("selector", selector.text("type"))
+                assertEquals("HK Auto", selector.text("default"))
+                assertEquals(JsonArray(listOf(JsonPrimitive("HK Auto"), JsonPrimitive("direct"))), selector["outbounds"])
+                assertEquals(JsonPrimitive("HK Auto"), groups.last()["tag"])
                 assertEquals(JsonPrimitive("urltest"), groups.last()["type"])
-                assertEquals(JsonPrimitive("3m"), groups.last()["interval"])
+                assertEquals(JsonArray(listOf(JsonPrimitive("block"))), groups.last()["outbounds"])
                 apiSuccess("""{"revision":"r2"}""")
             } else when (request.path) {
                 "/config" -> when (request.target) {
@@ -117,8 +136,8 @@ class PolicyGroupEditorTest {
         val document = repository.openEditor(null)
         assertEquals(listOf("direct", "Proxy", "block", "WireGuard"), document.memberTags)
         assertEquals(listOf("native", "Local"), document.providerChoices)
-        repository.saveGroup(document, document.initial.copy(tag = "Auto", type = "urltest",
-            outbounds = listOf("direct"), testInterval = "3m"))
+        assertTrue(document.initial.addAuto)
+        repository.saveGroup(document, document.initial.copy(tag = "HK", outbounds = listOf("direct")))
         assertEquals(1, writes)
     }
 
@@ -192,7 +211,7 @@ class PolicyGroupEditorTest {
         assertEquals(1, writes)
     }
 
-    @Test fun convertsAnExistingSelectorWithTheSameTagAndRevision() = runBlocking {
+    @Test fun rejectsSelectorConversionAndSavesSelectorChangesWithRevision() = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
         val original = parsePolicySection(source, "outbounds")
         var writes = 0
@@ -207,9 +226,9 @@ class PolicyGroupEditorTest {
                     assertEquals(original[1]["tag"], groups[1]["tag"])
                     assertEquals(original[1]["outbounds"], groups[1]["outbounds"])
                     assertEquals(original[1]["interrupt_exist_connections"], groups[1]["interrupt_exist_connections"])
-                    assertEquals(JsonPrimitive("urltest"), groups[1]["type"])
-                    assertEquals(JsonPrimitive("3m"), groups[1]["interval"])
-                    assertFalse(groups[1].containsKey("default"))
+                    assertEquals(JsonPrimitive("selector"), groups[1]["type"])
+                    assertEquals(JsonPrimitive("HK"), groups[1]["include"])
+                    assertEquals(original[1]["default"], groups[1]["default"])
                     apiSuccess("""{"revision":"r2"}""")
                 }
                 request.path == "/subscriptions" -> apiSuccess("[]")
@@ -222,6 +241,8 @@ class PolicyGroupEditorTest {
             vm.openEditor("Proxy")
             withTimeout(5_000) { vm.editor.first { it?.loading == false } }
             vm.changeGroupDraft { it.copy(type = "urltest", testInterval = "3m") }
+            assertFalse(vm.editor.value!!.canSave)
+            vm.changeGroupDraft { it.copy(type = "selector", include = "HK") }
             assertTrue(vm.editor.value?.canSave == true)
             vm.saveEditor()
             withTimeout(5_000) { vm.editor.first { it?.saved == true } }
@@ -231,23 +252,22 @@ class PolicyGroupEditorTest {
         }
     }
 
-    @Test fun dropsOnlyIncompatibleOptionsWhenSwitchingType() {
+    @Test fun urlTestStripsDirectAndPreservesAdvancedOptions() {
         val original = parsePolicySection("""
-            {"outbounds":[{"type":"urltest","tag":"Work","outbounds":["direct"],"providers":["Local"],
+            {"outbounds":[{"type":"urltest","tag":"Work","outbounds":["direct","Node"],"providers":["Local"],
                 "include":"JP","url":"https://example.invalid","interval":"3m","tolerance":50,
                 "idle_timeout":"10m","fallback":{"enabled":true},"interrupt_exist_connections":true}]}
         """.trimIndent(), "outbounds")
         val doc = PolicyGroupDocument(original, "r1", "Work", listOf("direct", "Work"), listOf("Local"))
-        assertEquals(original, parsePolicySection(doc.updated(doc.initial), "outbounds"))
+        assertTrue(runCatching { doc.updated(doc.initial.copy(type = "selector")) }.isFailure)
         val next = parsePolicySection(
-            doc.updated(doc.initial.copy(type = "selector", defaultMember = "direct")), "outbounds",
+            doc.updated(doc.initial.copy(testInterval = "5m")), "outbounds",
         ).single()
-        assertEquals(JsonPrimitive("selector"), next["type"])
-        assertEquals(JsonPrimitive("direct"), next["default"])
-        for (field in listOf("tag", "outbounds", "providers", "include", "interrupt_exist_connections")) {
+        assertEquals(JsonArray(listOf(JsonPrimitive("Node"))), next["outbounds"])
+        assertEquals(JsonPrimitive("5m"), next["interval"])
+        for (field in original.single().keys - setOf("outbounds", "interval")) {
             assertEquals(original.single()[field], next[field])
         }
-        assertTrue(listOf("url", "interval", "tolerance", "idle_timeout", "fallback").none(next::containsKey))
     }
 
     @Test fun aRevisionConflictKeepsTheDraftAndDoesNotReplayTheWrite() = runBlocking {
@@ -259,7 +279,7 @@ class PolicyGroupEditorTest {
                     writes++
                     request.assertConfig("PUT", "singbox/outbounds", "r1")
                     val groups = parsePolicySection(request.text("content"), "outbounds")
-                    assertEquals(JsonArray(listOf(JsonPrimitive("direct"), JsonPrimitive("Auto"))), groups[1]["outbounds"])
+                    assertEquals(JsonArray(listOf(JsonPrimitive("Auto"), JsonPrimitive("direct"))), groups[1]["outbounds"])
                     assertEquals(JsonPrimitive("Auto"), groups.last()["tag"])
                     ModuleHttpResponse(409, """{"schema":1,"ok":false,"code":"config.conflict","message":"Reload","data":null}""")
                 }

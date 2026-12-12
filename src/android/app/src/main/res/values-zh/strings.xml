@@ -33,8 +33,8 @@
     <string name="policy_subscription_group_suffix">订阅</string>
     <string name="policy_subscription_groups_created">已创建 %1$d 个策略组</string>
     <string name="policy_subscription_groups_none">没有可新建的订阅策略组</string>
-    <string name="policy_add_auto">添加自动选择</string>
-    <string name="policy_add_auto_summary">按测速结果选择节点，不自动切换到直连</string>
+    <string name="policy_add_auto">包含自动选择</string>
+    <string name="policy_add_auto_summary">添加按延迟自动选择节点的子组，直连不参与测速</string>
     <string name="policy_group_duplicate">组名已被占用。</string>
     <string name="policy_group_members">出站成员</string>
     <string name="policy_group_all_providers">使用全部 Provider</string>
