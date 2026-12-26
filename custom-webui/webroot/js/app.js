@@ -68,6 +68,7 @@ const state = {
   appNameMap: new Map(),
   routingFilter: 'ALL',
   showAutoSubgroups: localStorage.getItem('np_show_auto') === '1',
+  sortPolicyByDelay: localStorage.getItem('np_sort_delay') === '1',
   theme: localStorage.getItem('np_theme') || 'system',
   logKind: 'core',
   logContent: '',
@@ -362,7 +363,7 @@ function startSse(backoffMs = 1500) {
   });
 }
 
-async function bootstrap() {
+async function bootstrap(allowRetry = true) {
   state.connectionState = 'loading';
   state.connectionError = '';
   updateConnPill();
@@ -393,6 +394,11 @@ async function bootstrap() {
     refreshAndroidApps();
     startSse();
   } catch (err) {
+    // Silent single retry on transient startup connection failure (not 401/403)
+    if (allowRetry && !state.booted && err?.status !== 401 && err?.status !== 403) {
+      await new Promise((r) => setTimeout(r, 900));
+      return bootstrap(false);
+    }
     state.connectionState = 'error';
     state.connectionError = err?.message || '无法连接模块后台';
     state.booted = true;
@@ -485,6 +491,12 @@ const actions = {
       renderPolicy(els.views.policy, state, actions);
       toast(e.message || '切换节点失败');
     }
+  },
+
+  toggleSortPolicyByDelay: () => {
+    state.sortPolicyByDelay = !state.sortPolicyByDelay;
+    try { localStorage.setItem('np_sort_delay', state.sortPolicyByDelay ? '1' : '0'); } catch {}
+    renderPolicy(els.views.policy, state, actions);
   },
 
   testDelay: async (groupTag) => {

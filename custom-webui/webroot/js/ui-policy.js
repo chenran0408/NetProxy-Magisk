@@ -40,9 +40,22 @@ export function renderPolicy(container, state, actions) {
 
   const allItems = activeGroup.items || [];
   const searchQuery = (state.policySearch || '').trim().toLowerCase();
-  const items = searchQuery
+  let items = searchQuery
     ? allItems.filter((it) => (it.display_name || it.tag || '').toLowerCase().includes(searchQuery))
-    : allItems;
+    : [...allItems];
+  if (state.sortPolicyByDelay) {
+    items.sort((a, b) => {
+      const aAuto = hiddenAutos.has(a.tag) || (allGroups.find((g) => g.tag === a.tag)?.type === 'urltest') ? 0 : 1;
+      const bAuto = hiddenAutos.has(b.tag) || (allGroups.find((g) => g.tag === b.tag)?.type === 'urltest') ? 0 : 1;
+      if (aAuto !== bAuto) return aAuto - bAuto;
+      const ad = a.url_test_delay || state.delayCache.get(a.tag) || 0;
+      const bd = b.url_test_delay || state.delayCache.get(b.tag) || 0;
+      if (ad > 0 && bd > 0) return ad - bd;
+      if (ad > 0) return -1;
+      if (bd > 0) return 1;
+      return 0;
+    });
+  }
   const delaySummary = resolved.delay > 0 ? `<span class="delay-badge ${delayClass(resolved.delay)}">${resolved.delay} ms</span>` : '<span class="card-sub">未测速</span>';
   const currentLine = resolved.viaAuto
     ? `自动选择 → <strong>${esc(resolved.leafTag)}</strong>`
@@ -87,6 +100,7 @@ export function renderPolicy(container, state, actions) {
         ${currentLine} &nbsp;${delaySummary}
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0">
+        <button class="btn btn-sm ${state.sortPolicyByDelay ? 'btn-soft' : ''}" data-act="toggle-sort" type="button">延迟排序</button>
         <button class="btn btn-sm btn-soft" data-act="test-group" data-tag="${esc(activeGroup.tag)}" ${state.testingPolicy ? 'disabled' : ''} type="button">
           ${state.testingPolicy ? '测速中…' : '测速'}
         </button>
@@ -125,6 +139,10 @@ export function renderPolicy(container, state, actions) {
 
   container.querySelectorAll('[data-act="select-node"]').forEach((el) => {
     el.addEventListener('click', () => actions.selectMember(el.dataset.group, el.dataset.member));
+  });
+
+  container.querySelector('[data-act="toggle-sort"]')?.addEventListener('click', () => {
+    actions.toggleSortPolicyByDelay();
   });
 
   container.querySelector('[data-act="test-group"]')?.addEventListener('click', (e) => {
