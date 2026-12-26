@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>NetProxy</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('np_theme') || 'system';
+        var dark = saved === 'dark' || (saved === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar glass-bar">
+      <div class="top-bar-inner">
+        <div class="top-title-group">
+          <h1 id="page-title" class="page-title">仪表盘</h1>
+          <span id="conn-pill" class="conn-pill is-loading" role="button" tabindex="0" title="连接状态">
+            <span class="conn-dot"></span>
+            <span id="conn-pill-text">正在连接…</span>
+          </span>
+        </div>
+        <div id="top-actions" class="top-actions"></div>
+      </div>
+      <div id="top-progress" class="top-progress" hidden>
+        <div class="top-progress-bar"></div>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Viewport -->
+    <main id="main-content" class="main-content">
+      <!-- Instant Boot Skeleton (0ms paint, zero white screen) -->
+      <section id="boot-skeleton" class="view-section">
+        <div class="card sk-card">
+          <div class="sk-row">
+            <div class="sk-col">
+              <div class="sk-line sk-w40"></div>
+              <div class="sk-line sk-w60 sk-mt8"></div>
+            </div>
+            <div class="sk-pill"></div>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="card sk-card"><div class="sk-line sk-w50"></div><div class="sk-line sk-w70 sk-lg sk-mt12"></div></div>
+          <div class="card sk-card"><div class="sk-line sk-w50"></div><div class="sk-line sk-w70 sk-lg sk-mt12"></div></div>
+        </div>
+        <div class="card sk-card">
+          <div class="sk-line sk-w35"></div>
+          <div class="sk-chart sk-mt12"></div>
+        </div>
+      </section>
+
+      <!-- Tab Views -->
+      <section id="view-dashboard" class="view-section" hidden></section>
+      <section id="view-policy" class="view-section" hidden></section>
+      <section id="view-routing" class="view-section" hidden></section>
+      <section id="view-resources" class="view-section" hidden></section>
+      <section id="view-settings" class="view-section" hidden></section>
+    </main>
+
+    <!-- Floating Liquid Glass Bottom Navigation -->
+    <nav class="bottom-nav-wrap" aria-label="主导航">
+      <div class="bottom-nav glass-pill">
+        <button class="nav-item is-active" data-tab="dashboard" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>
+          <span>仪表盘</span>
+        </button>
+        <button class="nav-item" data-tab="policy" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
+          <span>代理</span>
+        </button>
+        <button class="nav-item" data-tab="routing" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+          <span>路由</span>
+        </button>
+        <button class="nav-item" data-tab="resources" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+          <span>资源</span>
+        </button>
+        <button class="nav-item" data-tab="settings" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>设置</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- Modal / Bottom Sheet Host -->
+  <div id="sheet-backdrop" class="sheet-backdrop" hidden>
+    <div id="sheet-panel" class="sheet-panel" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- Toast Host -->
+  <div id="toast-host" class="toast-host" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
