@@ -18,7 +18,7 @@
 ## 安装方式（无需安卓 App）
 
 ### 方式一：手机直接刷入纯 WebUI 集成模块包（最推荐）
-1. 在本仓库 [Releases](https://github.com/chenran0408/NetProxy-Magisk/releases) 下载 `NetProxy_v9.2.0_1308_WebUI_Only.zip`（基于上游正式版 `v9.2.0`，已移除管理器 APK 并内置本定制 WebUI）。
+1. 在本仓库 [Releases](https://github.com/chenran0408/NetProxy-Magisk/releases) 下载 `NetProxy_v9.2.7_1353_WebUI_Only.zip`（基于上游正式版 `v9.2.7` Lite，无管理器 APK 并内置本定制 WebUI）。
 2. 打开 **KernelSU / APatch → 模块 → 从本地安装**，刷入该 ZIP（保留现有数据）。
 3. 刷完后直接在模块列表点击 **NetProxy → WebUI** 即可秒开使用。
 

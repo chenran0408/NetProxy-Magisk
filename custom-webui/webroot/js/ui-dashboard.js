@@ -52,13 +52,15 @@ export function renderDashboard(container, state, actions) {
 
   const memPct = latestTraffic?.status?.memory_percent ?? status?.memory_percent;
   const memText = typeof memPct === 'number' ? `${memPct.toFixed(1)}%` : '—';
-  const cpuText = typeof state.cpuPercent === 'number' ? `${state.cpuPercent.toFixed(1)}%` : '—';
+  const cpuPct = latestTraffic?.status?.cpu_percent ?? status?.cpu_percent ?? state.cpuPercent;
+  const cpuText = typeof cpuPct === 'number' ? `${cpuPct.toFixed(1)}%` : '—';
   const upSpeed = latestTraffic?.available ? formatSpeed(latestTraffic.status?.uplink || 0) : '0 B/s';
   const downSpeed = latestTraffic?.available ? formatSpeed(latestTraffic.status?.downlink || 0) : '0 B/s';
   const upTotal = formatBytes(latestTraffic?.status?.uplink_total ?? status?.upload_total ?? 0);
   const downTotal = formatBytes(latestTraffic?.status?.download_total ?? status?.download_total ?? 0);
   const conns = latestTraffic?.status?.connections_out ?? status?.connections_out ?? 0;
-  const uptimeText = running && status?.uptime_seconds ? formatUptime(status.uptime_seconds) : '—';
+  const uptimeSec = latestTraffic?.status?.uptime_seconds ?? status?.uptime_seconds;
+  const uptimeText = running && uptimeSec ? formatUptime(uptimeSec) : '—';
 
   // Fast in-place telemetry patch so 1s SSE ticks never destroy buttons or swallow mobile taps
   const shellKey = [connectionState, connectionError, rawState, status?.active_backend, activeMode, modes.join(','), serviceBusy, info?.device_ipv4, info?.version].join('|');

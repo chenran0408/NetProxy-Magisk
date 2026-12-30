@@ -20,7 +20,7 @@ export function renderResources(container, state, actions) {
       <div class="card">
         <div class="card-header" style="margin-bottom:8px">
           <div style="min-width:0;cursor:pointer;flex:1" data-act="open-nodes" data-id="${esc(g.id)}">
-            <div class="card-title">${esc(g.name || g.id)}</div>
+            <div class="card-title">${esc(g.name || g.id)}${g.expired ? ' <span class="tag-badge tag-block" style="margin-left:6px">已过期</span>' : ''}</div>
             <div class="card-sub">${isSub ? '订阅' : '本地分组'} · ${g.node_count || 0} 节点${usageLine ? ` · ${esc(usageLine)}` : ''}</div>
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">
